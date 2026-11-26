@@ -3,12 +3,13 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CaptureHeader } from "../components";
-import { BottomSheet, CaptureButton, CaptureInput, OptionRow, popupAlert } from "../components/capture";
+import { BottomSheet, CaptureButton, CaptureInput, DateField, DictateButton, OptionRow, popupAlert, VideoPlayer } from "../components/capture";
 import { fetchSettings, polishEventDescription, PolishLimitError } from "../services/api";
 import { AI_POLISH_ENABLED } from "../config/constants";
 import type { City, ContentKind, CostCenter, EventItem, MediaMode, SelectedMedia } from "../types/app";
 import { useCaptureTheme, type CaptureColors } from "../theme/useCaptureTheme";
 import { formatEventDate } from "../utils/eventPresenters";
+import { formatDuration } from "../utils/formatDuration";
 
 type AddEventScreenProps = {
   token: string;
@@ -43,6 +44,12 @@ type AddEventScreenProps = {
 /** Mints an id for one open form so the server can count AI polishes against this draft only. */
 function newDraftId() {
   return `draft-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Shape of the video preview: the clip's own, kept between portrait 4:5 and landscape 16:9. */
+function videoAspectRatio(media: NonNullable<SelectedMedia>) {
+  const ratio = media.width > 0 && media.height > 0 ? media.width / media.height : 16 / 9;
+  return Math.min(16 / 9, Math.max(4 / 5, ratio));
 }
 
 /** Capture details screen: media on top, then the few fields each kind needs. */
@@ -86,9 +93,12 @@ export function AddEventScreen(props: AddEventScreenProps) {
   /** Polishes left for this draft; null until the limit has loaded. */
   const [polishRemaining, setPolishRemaining] = useState<number | null>(null);
   const [polishLimit, setPolishLimit] = useState<number | null>(null);
+  /** Longest video allowed (admin setting); null until settings load. */
+  const [maxVideoSeconds, setMaxVideoSeconds] = useState<number | null>(null);
   const isPolishCooldownActive = Date.now() < polishCooldownUntil;
   const isPolishExhausted = polishRemaining !== null && polishRemaining <= 0;
   const isEvent = mode === "event";
+  const pickFromGallery = onPickMedia;
 
   useEffect(() => {
     let cancelled = false;
@@ -97,6 +107,7 @@ export function AddEventScreen(props: AddEventScreenProps) {
         if (cancelled) return;
         setPolishLimit(limits.polish);
         setPolishRemaining(limits.polish);
+        if (limits.videoSeconds) setMaxVideoSeconds(limits.videoSeconds);
       })
       .catch(() => undefined); // The server still enforces the limit; the button just shows no count.
     return () => {
@@ -180,8 +191,13 @@ export function AddEventScreen(props: AddEventScreenProps) {
     }
   }
 
+  const isStory = mode === "story";
+
+  /** Adds spoken text after what is already written; the caption field holds at most 500 characters. */
+
   function handleSubmit() {
-    if (!isEvent && !parent) {
+    // Posts always belong to an event; a story's event link is optional.
+    if (mode === "post" && !parent) {
       popupAlert("Choose an event", `Pick the event this ${mode} belongs to.`);
       setPickerOpen(true);
       return;
@@ -192,26 +208,23 @@ export function AddEventScreen(props: AddEventScreenProps) {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <CaptureHeader title={headerTitle} subtitle={parent ? parent.title || "Untitled event" : city.name} onBack={onClose} right={null} />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
         {media ? (
           <View style={styles.preview}>
             {mediaType === "photo" ? (
               <Image resizeMethod="resize" source={{ uri: media.uri }} style={styles.previewImage} resizeMode="cover" />
             ) : (
-              <View style={[styles.previewImage, styles.videoBox]}>
-                <MaterialCommunityIcons name="play-circle-outline" size={48} color="#fff" />
-                <Text style={[type.labelMd, styles.videoText]} numberOfLines={1}>
-                  {media.fileName || "Video selected"}
-                </Text>
-              </View>
+              // The real player, so the video can be watched before it is shared.
+              <VideoPlayer key={media.uri} uri={media.uri} style={{ aspectRatio: videoAspectRatio(media) }} />
             )}
-            <View style={styles.previewActions}>
+            {/* Under a video the buttons sit below it, so they never cover the player's own controls. */}
+            <View style={mediaType === "photo" ? styles.previewActions : styles.previewActionsBelow}>
               <Pressable onPress={() => void onCaptureMedia()} style={styles.previewBtn} accessibilityRole="button" accessibilityLabel="Retake">
                 <MaterialCommunityIcons name="camera-retake-outline" size={16} color="#fff" />
                 <Text style={[type.labelSm, styles.previewBtnText]}>Retake</Text>
               </Pressable>
-              {onPickMedia ? (
-                <Pressable onPress={() => void onPickMedia()} style={styles.previewBtn} accessibilityRole="button" accessibilityLabel="Choose from gallery">
+              {pickFromGallery ? (
+                <Pressable onPress={() => void pickFromGallery()} style={styles.previewBtn} accessibilityRole="button" accessibilityLabel="Choose from gallery">
                   <MaterialCommunityIcons name="image-multiple-outline" size={16} color="#fff" />
                   <Text style={[type.labelSm, styles.previewBtnText]}>Gallery</Text>
                 </Pressable>
@@ -237,8 +250,13 @@ export function AddEventScreen(props: AddEventScreenProps) {
                 );
               })}
             </View>
+            {mediaType === "video" && maxVideoSeconds ? (
+              <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>Videos can be up to {formatDuration(maxVideoSeconds)} long.</Text>
+            ) : null}
             <CaptureButton label={mediaType === "photo" ? "Take a photo" : "Record a video"} icon="camera-outline" onPress={() => void onCaptureMedia()} />
-            {onPickMedia ? <CaptureButton label="Choose from gallery" variant="secondary" icon="image-multiple-outline" onPress={() => void onPickMedia()} /> : null}
+            {pickFromGallery ? (
+              <CaptureButton label="Choose from gallery" variant="secondary" icon="image-multiple-outline" onPress={() => void pickFromGallery()} />
+            ) : null}
           </View>
         )}
 
@@ -252,9 +270,9 @@ export function AddEventScreen(props: AddEventScreenProps) {
               <MaterialCommunityIcons name="calendar-month" size={18} color={c.primary} />
             </View>
             <View style={styles.grow}>
-              <Text style={[type.labelSm, { color: c.onSurfaceVariant, letterSpacing: 0.5 }]}>EVENT</Text>
+              <Text style={[type.labelSm, { color: c.onSurfaceVariant, letterSpacing: 0.5 }]}>{isStory ? "RELATED EVENT (OPTIONAL)" : "EVENT"}</Text>
               <Text style={[type.labelLg, { color: parent ? c.onSurface : c.onSurfaceVariant }]} numberOfLines={1}>
-                {parent ? parent.title || "Untitled event" : "Choose an event"}
+                {parent ? parent.title || "Untitled event" : isStory ? "None. Tap to link an event" : "Choose an event"}
               </Text>
             </View>
             <MaterialCommunityIcons name="chevron-right" size={20} color={c.onSurfaceVariant} />
@@ -273,6 +291,8 @@ export function AddEventScreen(props: AddEventScreenProps) {
         <View style={styles.field}>
           <View style={styles.labelRow}>
             <Text style={[type.labelMd, { color: c.onSurfaceVariant }]}>{captionLabel}</Text>
+            <View style={styles.labelActions}>
+            <DictateButton value={caption} onChangeText={onChangeCaption} maxLength={500} />
             {AI_POLISH_ENABLED ? (
               <Pressable
                 onPress={() => void handlePolishDescription()}
@@ -285,6 +305,7 @@ export function AddEventScreen(props: AddEventScreenProps) {
                 <Text style={[type.labelSm, { color: c.secondary }]}>{polishLabel}</Text>
               </Pressable>
             ) : null}
+            </View>
           </View>
           <CaptureInput
             multiline
@@ -295,17 +316,38 @@ export function AddEventScreen(props: AddEventScreenProps) {
         </View>
 
         {mode === "story" ? (
-          <CaptureInput label="Story" multiline value={body} onChangeText={onChangeBody} placeholder="Tell the full story. Blank lines start new paragraphs." style={styles.storyInput} />
+          <View style={styles.field}>
+            <View style={styles.labelRow}>
+              <Text style={[type.labelMd, { color: c.onSurfaceVariant }]}>Story</Text>
+              <DictateButton value={body} onChangeText={(text) => onChangeBody?.(text)} />
+            </View>
+            <CaptureInput multiline value={body} onChangeText={onChangeBody} placeholder="Tell the full story. Blank lines start new paragraphs." style={styles.storyInput} />
+          </View>
         ) : null}
 
         {isEvent ? (
           <>
             <View style={styles.dateRow}>
               <View style={styles.grow}>
-                <CaptureInput label="Start date" value={eventDate} onChangeText={onChangeEventDate} placeholder="YYYY-MM-DD" autoCapitalize="none" />
+                <DateField
+                  label="Start date"
+                  value={eventDate}
+                  onChange={(next) => {
+                    onChangeEventDate(next);
+                    // An end date before the new start would be rejected; drop it so it gets picked again.
+                    if (endDate && endDate < next) onChangeEndDate?.("");
+                  }}
+                />
               </View>
               <View style={styles.grow}>
-                <CaptureInput label="End date (optional)" value={endDate} onChangeText={onChangeEndDate} placeholder="YYYY-MM-DD" autoCapitalize="none" />
+                <DateField
+                  label="End date (optional)"
+                  value={endDate}
+                  onChange={(next) => onChangeEndDate?.(next)}
+                  placeholder="Same day"
+                  minDate={eventDate || undefined}
+                  clearable
+                />
               </View>
             </View>
             <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>Posts and stories can be added only between these dates.</Text>
@@ -319,10 +361,23 @@ export function AddEventScreen(props: AddEventScreenProps) {
         <CaptureButton label={submitLabel} icon={isEvent ? "calendar-plus" : "send"} onPress={handleSubmit} loading={isLoading} />
       </ScrollView>
 
-      <BottomSheet visible={pickerOpen} onClose={() => setPickerOpen(false)} title="Choose an event">
+      <BottomSheet visible={pickerOpen} onClose={() => setPickerOpen(false)} title={isStory ? "Related event" : "Choose an event"}>
         <View style={styles.sheet}>
+          {isStory ? (
+            <OptionRow
+              icon={parent ? "close-circle-outline" : "check-circle"}
+              label="No related event"
+              description="The story stands on its own in Stories"
+              onPress={() => {
+                setParent(null);
+                setPickerOpen(false);
+              }}
+            />
+          ) : null}
           {events.length === 0 ? (
-            <Text style={[type.bodySm, styles.sheetEmpty, { color: c.onSurfaceVariant }]}>No events are open for posts yet.</Text>
+            <Text style={[type.bodySm, styles.sheetEmpty, { color: c.onSurfaceVariant }]}>
+              {isStory ? "There are no events to link yet." : "No events are open for posts yet."}
+            </Text>
           ) : (
             events.map((event) => (
               <OptionRow
@@ -350,8 +405,7 @@ function getStyles(c: CaptureColors) {
     grow: { flex: 1 },
     preview: { borderRadius: 16, overflow: "hidden", backgroundColor: c.surfaceContainer },
     previewImage: { width: "100%", aspectRatio: 4 / 5 },
-    videoBox: { backgroundColor: "#0B0F19", alignItems: "center", justifyContent: "center", gap: 8 },
-    videoText: { color: "#dbe2f9" },
+    previewActionsBelow: { flexDirection: "row", justifyContent: "flex-end", gap: 8, padding: 10 },
     previewActions: { position: "absolute", right: 10, bottom: 10, flexDirection: "row", gap: 8 },
     previewBtn: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, minHeight: 34, borderRadius: 999, backgroundColor: "rgba(11,15,25,0.72)" },
     previewBtnText: { color: "#fff" },
@@ -362,6 +416,7 @@ function getStyles(c: CaptureColors) {
     eventIcon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
     field: { gap: 6 },
     dateRow: { flexDirection: "row", gap: 10 },
+    labelActions: { flexDirection: "row", alignItems: "center", gap: 8 },
     labelRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
     polishBtn: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, minHeight: 28, borderRadius: 999 },
     storyInput: { minHeight: 180 },

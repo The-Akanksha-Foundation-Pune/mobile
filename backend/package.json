@@ -17,13 +17,17 @@
     "db:backfill:event-cities": "node src/scripts/backfillEventCityIds.js",
     "db:dump": "node src/scripts/dbDumpLocal.js",
     "db:backfill:media-urls": "node src/scripts/backfillMediaUrls.js",
-    "finance:inspect": "node src/scripts/inspectFinanceCostCenter.js"
+    "finance:inspect": "node src/scripts/inspectFinanceCostCenter.js",
+    "media:upload-local-to-s3": "node src/scripts/uploadLocalMediaToS3.js",
+    "drive:connect": "node src/scripts/connectDrive.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1175.0",
+    "@aws-sdk/s3-request-presigner": "^3.1175.0",
     "@prisma/client": "^6.19.3",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",

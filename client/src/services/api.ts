@@ -22,6 +22,7 @@ import type {
   SelectedMedia,
   User,
   UserRole,
+  EventUpdate,
 } from "../types/app";
 
 type AuthResponse = {
@@ -205,7 +206,40 @@ export type AccessUser = {
   cityName: string;
   costCenterCode: string;
   createdAt: string;
+  canEditEvents?: boolean;
+  /** Added by an admin and has not signed in yet. */
+  pending?: boolean;
 };
+
+export async function addAccessUser(token: string, input: { email: string; name?: string; role: UserRole; canEditEvents?: boolean }): Promise<AccessUser> {
+  const baseUrl = getApiBaseUrl();
+  const response = await apiFetch(`${baseUrl}/api/access/users`, {
+    method: "POST",
+    headers: authHeaders(token, true),
+    body: JSON.stringify(input),
+  });
+  return parseJson<AccessUser>(response, "Failed to add person.");
+}
+
+export async function setUserEventEditing(token: string, userId: string, canEditEvents: boolean): Promise<AccessUser> {
+  const baseUrl = getApiBaseUrl();
+  const response = await apiFetch(`${baseUrl}/api/access/users/${userId}/event-editing`, {
+    method: "PATCH",
+    headers: authHeaders(token, true),
+    body: JSON.stringify({ canEditEvents }),
+  });
+  return parseJson<AccessUser>(response, "Failed to update access.");
+}
+
+export async function updateEvent(token: string, eventId: string, update: EventUpdate): Promise<EventItem> {
+  const baseUrl = getApiBaseUrl();
+  const response = await apiFetch(`${baseUrl}/api/events/${eventId}`, {
+    method: "PATCH",
+    headers: authHeaders(token, true),
+    body: JSON.stringify(update),
+  });
+  return parseJson<EventItem>(response, "Failed to save event.");
+}
 
 export async function fetchAccessUsers(token: string, query = ""): Promise<AccessUser[]> {
   const baseUrl = getApiBaseUrl();
@@ -261,6 +295,12 @@ export async function fetchEventBootstrap(token: string): Promise<{
     eventTypes: typeData,
     events: eventData,
   };
+}
+
+export async function fetchEventTypes(token: string): Promise<EventType[]> {
+  const baseUrl = getApiBaseUrl();
+  const response = await apiFetch(`${baseUrl}/api/types`, { headers: authHeaders(token) });
+  return parseJson<EventType[]>(response, "Failed to load event types.");
 }
 
 export async function fetchCities(token: string): Promise<City[]> {
@@ -411,58 +451,6 @@ export async function fetchAllCostCentersAdmin(token: string): Promise<CostCente
   return parseJson<CostCenter[]>(response, "Failed to load cost centers.");
 }
 
-export type CostCenterInput = {
-  code?: string;
-  name?: string;
-  cityId?: string;
-  isActive?: boolean;
-};
-
-export async function createCostCenterAdmin(token: string, input: CostCenterInput): Promise<CostCenter> {
-  const baseUrl = getApiBaseUrl();
-  const response = await apiFetch(`${baseUrl}/api/cost-centers`, {
-    method: "POST",
-    headers: authHeaders(token, true),
-    body: JSON.stringify(input),
-  });
-  return parseJson<CostCenter>(response, "Failed to create cost center.");
-}
-
-export async function updateCostCenterAdmin(token: string, costCenterId: string, input: CostCenterInput): Promise<CostCenter> {
-  const baseUrl = getApiBaseUrl();
-  const response = await apiFetch(`${baseUrl}/api/cost-centers/${encodeURIComponent(costCenterId)}`, {
-    method: "PATCH",
-    headers: authHeaders(token, true),
-    body: JSON.stringify(input),
-  });
-  return parseJson<CostCenter>(response, "Failed to update cost center.");
-}
-
-export async function fetchAllCitiesAdmin(token: string): Promise<City[]> {
-  const baseUrl = getApiBaseUrl();
-  const response = await apiFetch(`${baseUrl}/api/cities/all`, {
-    headers: authHeaders(token),
-  });
-  return parseJson<City[]>(response, "Failed to load cities.");
-}
-
-export async function createCityAdmin(args: {
-  token: string;
-  name: string;
-  state?: string;
-}): Promise<City> {
-  const baseUrl = getApiBaseUrl();
-  const response = await apiFetch(`${baseUrl}/api/cities`, {
-    method: "POST",
-    headers: authHeaders(args.token, true),
-    body: JSON.stringify({
-      name: args.name,
-      ...(args.state !== undefined ? { state: args.state } : {}),
-    }),
-  });
-  return parseJson<City>(response, "Failed to create city.");
-}
-
 export async function fetchAdminCalendar(token: string, cityId?: string): Promise<CalendarEntry[]> {
   const baseUrl = getApiBaseUrl();
   const params = cityId ? `?cityId=${encodeURIComponent(cityId)}` : "";
@@ -542,6 +530,11 @@ export async function uploadEvent(args: {
   if (costCenterId) formData.append("costCenterId", costCenterId);
   if (cityId) formData.append("cityId", cityId);
   if (location?.trim()) formData.append("location", location.trim());
+  // The picker reports duration in milliseconds. The server reads MP4/MOV lengths itself and
+  // only falls back to this for formats it can't read (e.g. WebM recorded in a browser).
+  if (mediaType === "video" && typeof media.duration === "number" && media.duration > 0) {
+    formData.append("durationSeconds", String(Math.round(media.duration / 100) / 10));
+  }
 
   const mediaFile = (media as { file?: File }).file;
   if (typeof window !== "undefined" && mediaFile instanceof File) {
@@ -595,6 +588,35 @@ export class PolishLimitError extends Error {
     this.name = "PolishLimitError";
     this.limit = limit;
   }
+}
+
+/** Sends a recording to the server and returns what was said, in English. */
+export async function transcribeAudio(token: string, uri: string): Promise<string> {
+  const baseUrl = getApiBaseUrl();
+  const formData = new FormData();
+  if (Platform.OS === "web") {
+    const blob = await (await fetch(uri)).blob();
+    formData.append("audio", blob, "dictation.webm");
+  } else {
+    const isAndroid = Platform.OS === "android";
+    formData.append("audio", {
+      uri,
+      name: isAndroid ? "dictation.mp4" : "dictation.m4a",
+      type: isAndroid ? "audio/mp4" : "audio/m4a",
+    } as unknown as Blob);
+  }
+  const response = await apiFetch(`${baseUrl}/api/ai/transcribe`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: formData,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data?.message || "Could not transcribe the recording.");
+  }
+  const text = String(data?.text || "").trim();
+  if (!text) throw new Error("Couldn't hear any speech. Try again closer to the microphone.");
+  return text;
 }
 
 export async function polishEventDescription(args: {

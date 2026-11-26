@@ -10,6 +10,7 @@ export type Permission =
   | "export_report"
   | "create_event"
   | "import_events"
+  | "edit_event"
   | "manage_settings"
   | "manage_access";
 
@@ -120,19 +121,47 @@ export type EventItem = {
   body?: string | null;
   postCount?: number;
   storyCount?: number;
+  /** Details Google Calendar doesn't have; edited by people with the edit_event permission. */
+  beneficiaryCount?: number | null;
+  volunteerCount?: number | null;
+  partners?: string;
+  donorName?: string;
+  objectives?: string;
+  notes?: string;
+  googleEventId?: string | null;
 };
 
-/** Admin-editable limits. `polish` is how many times "Polish with AI" may run on one draft description. */
-export type AppLimits = { posts: number; stories: number; polish: number };
+export type EventUpdate = {
+  title?: string;
+  caption?: string;
+  typeId?: string | null;
+  costCenterId?: string | null;
+  cityId?: string | null;
+  location?: string;
+  eventDate?: string;
+  endDate?: string | null;
+  beneficiaryCount?: number | null;
+  volunteerCount?: number | null;
+  partners?: string;
+  donorName?: string;
+  objectives?: string;
+  notes?: string;
+};
+
+/**
+ * Admin-editable limits. `polish` is how many times "Polish with AI" may run on one draft description;
+ * `videos` is how many of a person's posts per event may be videos; `videoSeconds` the longest video allowed.
+ */
+export type AppLimits = { posts: number; stories: number; polish: number; videos: number; videoSeconds: number };
 
 export type EventDetail = {
   event: EventItem;
   posts: EventItem[];
   stories: EventItem[];
   limits?: AppLimits;
-  myCounts?: { posts: number; stories: number };
-  /** null means unlimited (Super Admin). */
-  remaining?: { posts: number | null; stories: number | null };
+  myCounts?: { posts: number; stories: number; videos?: number };
+  /** null means unlimited (Super Admin). `videos` is missing from older servers. */
+  remaining?: { posts: number | null; stories: number | null; videos?: number | null };
 };
 
 export type CalendarEntry = {

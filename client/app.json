@@ -68,7 +68,29 @@
         {
           "android": {
             "usesCleartextTraffic": true
+          },
+          "ios": {
+            "extraPods": [
+              {
+                "name": "GoogleUtilities",
+                "modular_headers": true
+              },
+              {
+                "name": "RecaptchaInterop",
+                "modular_headers": true
+              }
+            ]
           }
+        }
+      ],
+      "./plugins/withPodsDeploymentTarget",
+      "expo-video",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow Capture Akanksha to use the microphone so you can speak a description instead of typing it.",
+          "speechRecognitionPermission": "Allow Capture Akanksha to turn your speech into text.",
+          "androidSpeechServicePackages": ["com.google.android.googlequicksearchbox"]
         }
       ]
     ],

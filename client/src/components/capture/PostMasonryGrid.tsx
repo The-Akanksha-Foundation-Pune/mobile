@@ -30,7 +30,7 @@ export function PostTile({ post, aspectRatio, onPress }: TileProps) {
       accessibilityLabel={post.caption || `Post by ${post.authorName}`}
       style={({ pressed }) => [styles.tile, shadow.level1, { aspectRatio, borderRadius: layout.radius.md, backgroundColor: c.surfaceContainer, opacity: pressed ? 0.92 : 1 }]}
     >
-      <RemoteImage uri={post.uri} />
+      <RemoteImage uri={post.uri} isVideo={post.kind === "video"} fallbackIcon={post.kind === "video" ? "video-outline" : "image-outline"} />
       {post.statusLabel ? (
         <View style={styles.statusPill}>
           <Text style={[styles.statusText, { color: statusToneColor(c, post.statusTone ?? "warning") }]}>{post.statusLabel}</Text>

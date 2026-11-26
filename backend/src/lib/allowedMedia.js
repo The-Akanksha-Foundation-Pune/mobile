@@ -34,6 +34,13 @@ function extensionForMimeType(mimeType) {
   return MIME_TO_EXT[normalizeMime(mimeType)] || null;
 }
 
+/** MIME type for a stored file's extension (used when re-uploading files from disk). */
+function mimeTypeForExtension(ext) {
+  const wanted = String(ext || "").toLowerCase();
+  const match = Object.entries(MIME_TO_EXT).find(([, e]) => e === wanted);
+  return match ? match[0] : "application/octet-stream";
+}
+
 function mimeMatchesDeclaredMediaType(mediaType, mimeType) {
   const m = normalizeMime(mimeType);
   if (!m) {
@@ -54,5 +61,6 @@ module.exports = {
   normalizeMime,
   isAllowedMediaMime,
   extensionForMimeType,
+  mimeTypeForExtension,
   mimeMatchesDeclaredMediaType,
 };

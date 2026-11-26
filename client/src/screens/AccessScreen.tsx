@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { AvatarInitials, Badge, BottomSheet, EmptyState, ListLoader, OptionRow, SearchField, popupAlert } from "../components/capture";
-import { fetchAccessUsers, updateUserRole, type AccessUser } from "../services/api";
+import { AvatarInitials, Badge, BottomSheet, CaptureButton, CaptureInput, EmptyState, ListLoader, OptionRow, SearchField, popupAlert } from "../components/capture";
+import { addAccessUser, fetchAccessUsers, setUserEventEditing, updateUserRole, type AccessUser } from "../services/api";
 import type { User, UserRole } from "../types/app";
 import { useCaptureTheme, type CaptureColors } from "../theme/useCaptureTheme";
 import { ROLE_OPTIONS, roleLabel, roleTone } from "../utils/permissions";
@@ -19,6 +19,11 @@ export function AccessScreen({ token, currentUser }: Props) {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [target, setTarget] = useState<AccessUser | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [newEmail, setNewEmail] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newRole, setNewRole] = useState<UserRole>("user");
+  const [newCanEdit, setNewCanEdit] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -80,9 +85,40 @@ export function AccessScreen({ token, currentUser }: Props) {
     }
   }
 
+  async function handleAdd() {
+    try {
+      setSaving(true);
+      const created = await addAccessUser(token, { email: newEmail.trim(), name: newName.trim() || undefined, role: newRole, canEditEvents: newCanEdit });
+      setUsers((prev) => [...prev, created]);
+      setAddOpen(false);
+      setNewEmail("");
+      setNewName("");
+      setNewRole("user");
+      setNewCanEdit(false);
+    } catch (error) {
+      popupAlert("Could not add person", (error as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleEventEditing(user: AccessUser) {
+    try {
+      setSaving(true);
+      const updated = await setUserEventEditing(token, user.id, !user.canEditEvents);
+      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      setTarget(updated);
+    } catch (error) {
+      popupAlert("Could not change access", (error as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <SafeAreaView style={styles.safe} edges={[]}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <CaptureButton label="Add person" icon="account-plus-outline" variant="secondary" onPress={() => setAddOpen(true)} />
         <SearchField value={query} onChangeText={setQuery} placeholder="Search by name or email..." size="md" elevated />
 
         <View style={styles.summary}>
@@ -122,6 +158,8 @@ export function AccessScreen({ token, currentUser }: Props) {
                   </Text>
                   <Text style={[type.bodySm, { color: c.onSurfaceVariant }]} numberOfLines={1}>
                     {user.email}
+                    {user.pending ? "  · not signed in yet" : ""}
+                    {user.canEditEvents && user.role !== "donor" && user.role !== "special" && user.role !== "super_admin" ? "  · can edit events" : ""}
                   </Text>
                 </View>
                 <Badge label={roleLabel(user.role)} tone={roleTone(user.role)} pill />
@@ -143,6 +181,33 @@ export function AccessScreen({ token, currentUser }: Props) {
               onPress={() => (saving ? undefined : pickRole(option.id))}
             />
           ))}
+          {target && !["donor", "special", "super_admin"].includes(target.role) ? (
+            <OptionRow
+              icon={target.canEditEvents ? "check-circle" : "pencil-outline"}
+              label={target.canEditEvents ? "Can edit event details" : "Allow editing event details"}
+              description="Lets this person edit events without changing their role"
+              onPress={() => (saving ? undefined : void toggleEventEditing(target))}
+            />
+          ) : null}
+        </View>
+      </BottomSheet>
+
+      <BottomSheet visible={addOpen} onClose={() => setAddOpen(false)} title="Add person" subtitle="They get this access when they first sign in with Google">
+        <View style={styles.sheet}>
+          <CaptureInput label="Email" value={newEmail} onChangeText={setNewEmail} autoCapitalize="none" keyboardType="email-address" placeholder="name@akanksha.org" />
+          <CaptureInput label="Name (optional)" value={newName} onChangeText={setNewName} />
+          {ROLE_OPTIONS.map((option) => (
+            <OptionRow key={option.id} icon={option.id === newRole ? "check-circle" : "account-outline"} label={option.label} description={option.description} onPress={() => setNewRole(option.id)} />
+          ))}
+          {!["donor", "special", "super_admin"].includes(newRole) ? (
+            <OptionRow
+              icon={newCanEdit ? "check-circle" : "pencil-outline"}
+              label="Can edit event details"
+              description="Optional extra for this person"
+              onPress={() => setNewCanEdit((v) => !v)}
+            />
+          ) : null}
+          <CaptureButton label={saving ? "Adding..." : "Add person"} icon="account-plus" onPress={() => void handleAdd()} loading={saving} disabled={!newEmail.trim()} />
         </View>
       </BottomSheet>
     </SafeAreaView>

@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { AvatarInitials, Badge, EmptyState, MediaPreview, TagChip, TextButton } from "../components/capture";
+import { AvatarInitials, Badge, EmptyState, MediaPreview, TagChip, TextButton, VideoPlayer } from "../components/capture";
 import type { EventItem } from "../types/app";
 import { useCaptureTheme, type CaptureColors } from "../theme/useCaptureTheme";
 import { authorName, formatEventDate, placeOf, reviewStatusOf, reviewStatusPresentation } from "../utils/eventPresenters";
@@ -57,7 +57,11 @@ export function PostDetailScreen({ post, onOpenParent, showReviewStatus = false 
           {showReviewStatus ? <Badge label={review.label} tone={review.tone} pill /> : null}
         </View>
 
-        <MediaPreview uri={post.mediaUrl} kind={post.mediaType} aspectRatio={4 / 3} />
+        {post.mediaType === "video" && post.mediaUrl ? (
+          <VideoPlayer uri={post.mediaUrl} style={{ aspectRatio: 4 / 3, borderRadius: 12 }} />
+        ) : (
+          <MediaPreview uri={post.mediaUrl} kind={post.mediaType} aspectRatio={4 / 3} />
+        )}
 
         {post.title ? <Text style={[type.headlineSm, { color: c.onSurface }]}>{post.title}</Text> : null}
         <Text style={[type.bodyLg, { color: c.onSurface }]}>{post.caption}</Text>

@@ -66,7 +66,7 @@ export function FeedCard({ kind, title, dateLabel, imageUri, isVideo, authorName
       ]}
     >
       <View style={[styles.media, { backgroundColor: c.surfaceContainer }]}>
-        <RemoteImage uri={imageUri} fallbackIcon={isVideo ? null : meta.icon} fallbackIconSize={36} />
+        <RemoteImage uri={imageUri} fallbackIcon={isVideo ? null : meta.icon} fallbackIconSize={36} isVideo={isVideo} />
         <View style={styles.overlayRow}>
           {tag}
           {dateChip}

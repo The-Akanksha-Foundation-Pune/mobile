@@ -1,5 +1,5 @@
 import { ComponentProps, useEffect, useMemo, useState } from "react";
-import { BackHandler, Platform, StyleSheet, Text, View, useColorScheme } from "react-native";
+import { BackHandler, KeyboardAvoidingView, Platform, StyleSheet, Text, View, useColorScheme } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CaptureHeader, CaptureLayout, ContentFrame } from "../components";
@@ -27,11 +27,14 @@ import { CalendarEventsScreen } from "./CalendarEventsScreen";
 import { useCalendarConnection } from "../hooks/useCalendarConnection";
 import { can } from "../utils/permissions";
 import { EventHubScreen } from "./EventHubScreen";
+import { EditEventScreen } from "./EditEventScreen";
+import { EditEventsScreen } from "./EditEventsScreen";
 import { PostDetailScreen } from "./PostDetailScreen";
 import { StoryDetailScreen } from "./StoryDetailScreen";
 import { AdminScreen } from "./AdminScreen";
 import { FeedScreen } from "./FeedScreen";
 import { EventsScreen } from "./EventsScreen";
+import { StoriesScreen } from "./StoriesScreen";
 import { NotificationsScreen } from "./NotificationsScreen";
 import { useNotifications, type AppNotification } from "../hooks/useNotifications";
 
@@ -54,8 +57,10 @@ type HomeScreenProps = {
   onChangeEventTitle: (next: string) => void;
   onChangeCaption: (next: string) => void;
   onChangeEventLocation: (next: string) => void;
-  onCaptureMedia: () => Promise<boolean>;
-  onPickMedia: () => Promise<boolean>;
+  /** Pass a mode to open the camera straight in photo or video mode. */
+  onCaptureMedia: (as?: MediaMode) => Promise<boolean>;
+  /** "any" lets the person pick a photo or a video. */
+  onPickMedia: (as?: MediaMode | "any") => Promise<boolean>;
   /** True while events, cities and cost centers are being fetched. */
   sessionLoading?: boolean;
   /** Reloads events, cities and cost centres (used after the connection comes back). */
@@ -76,7 +81,7 @@ type HomeScreenProps = {
 type DetailRef = { kind: ContentKind; id: string };
 type AddTarget = { kind: ContentKind; parentEvent: EventItem | null };
 
-type OverlayScreen = "add" | "admin" | "profile" | "activity" | "events" | "notifications" | "access" | "calendar" | null;
+type OverlayScreen = "add" | "admin" | "profile" | "activity" | "events" | "stories" | "notifications" | "access" | "calendar" | "editEvents" | null;
 
 export function HomeScreen(props: HomeScreenProps) {
   const {
@@ -126,6 +131,9 @@ export function HomeScreen(props: HomeScreenProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const detail = detailStack[detailStack.length - 1] ?? null;
   const [overlay, setOverlay] = useState<OverlayScreen>(null);
+  const [editingEvent, setEditingEvent] = useState<EventItem | null>(null);
+  /** Bumped after an edit so the open event page reloads. */
+  const [hubRefresh, setHubRefresh] = useState(0);
   const [activityView, setActivityView] = useState<"mine" | "review">("mine");
   const [reviewEventId, setReviewEventId] = useState<string | null>(null);
   /** Where the back arrow on the notifications page returns to. */
@@ -136,7 +144,9 @@ export function HomeScreen(props: HomeScreenProps) {
   const colors = isDark ? darkPalette : palette;
   const canApprove = can(user, "approve_post");
   const canCreateEvent = can(user, "create_event");
+  const canAddStory = can(user, "add_story");
   const canManageAccess = can(user, "manage_access");
+  const canEditEvent = can(user, "edit_event");
   const isAdmin = can(user, "manage_settings");
   /** Google Calendar link: Special Access and Super Admin (anyone who may import events). */
   const isSpecialAccess = can(user, "import_events");
@@ -178,7 +188,7 @@ export function HomeScreen(props: HomeScreenProps) {
     { id: "home", label: "Feed", icon: "home-outline", activeIcon: "home" },
     { id: "events", label: "Events", icon: "calendar-month-outline", activeIcon: "calendar-month" },
     { id: "add", label: "Capture", icon: "plus", primary: true },
-    { id: "activity", label: "My activity", icon: "history" },
+    { id: "stories", label: "Stories", icon: "book-open-page-variant-outline", activeIcon: "book-open-page-variant" },
     { id: "account", label: "Profile", icon: "account-circle-outline", activeIcon: "account-circle" },
   ];
 
@@ -206,17 +216,27 @@ export function HomeScreen(props: HomeScreenProps) {
   /** Step 1: user picked Post or Story. Ask where the photo comes from. */
   function startCapture(kind: Exclude<ContentKind, "event">, parentEvent: EventItem | null = null) {
     setChooserOpen(false);
+    // Posts must attach to a live event, so stop before the camera if there is none. Stories stand alone.
+    if (kind === "post" && !parentEvent && eventChoices.length === 0) {
+      popupAlert(
+        "No live event",
+        canCreateEvent
+          ? "There is no live event to add a post to. Create an event first, or try again once one has started."
+          : "There is no live event to add a post to right now. Try again once an event has started."
+      );
+      return;
+    }
     setAddTarget({ kind, parentEvent });
     setSourceOpen(true);
   }
 
   /** Step 2: open the camera or the gallery, then the capture form once media is chosen. */
-  async function startWithSource(source: "camera" | "gallery") {
+  async function startWithSource(source: "camera" | "gallery", as?: MediaMode | "any") {
     setSourceOpen(false);
     // The sheet is a Modal that takes ~200ms to dismiss. On Android the camera and
     // gallery silently refuse to open while a Modal is still showing, so wait for it.
     await new Promise((resolve) => setTimeout(resolve, 300));
-    const captured = source === "camera" ? await onCaptureMedia() : await onPickMedia();
+    const captured = source === "camera" ? await onCaptureMedia(as === "any" ? undefined : as) : await onPickMedia(as);
     if (captured) setOverlay("add");
   }
 
@@ -243,6 +263,10 @@ export function HomeScreen(props: HomeScreenProps) {
         closeAdd();
         return true;
       }
+      if (editingEvent) {
+        setEditingEvent(null);
+        return true;
+      }
       if (detailStack.length > 0) {
         closeDetail();
         return true;
@@ -267,7 +291,7 @@ export function HomeScreen(props: HomeScreenProps) {
       return false;
     });
     return () => sub.remove();
-  }, [overlay, detailStack.length, notificationsReturn, activityView, reviewEventId]);
+  }, [overlay, detailStack.length, notificationsReturn, activityView, reviewEventId, editingEvent]);
 
   function handleNavSelect(id: string) {
     if (id === "home") {
@@ -281,6 +305,9 @@ export function HomeScreen(props: HomeScreenProps) {
         return;
       }
       setChooserOpen(true);
+    } else if (id === "stories") {
+      setDetailStack([]);
+      setOverlay("stories");
     } else if (id === "activity") {
       setDetailStack([]);
       setOverlay("activity");
@@ -292,8 +319,9 @@ export function HomeScreen(props: HomeScreenProps) {
 
   function activeNavId() {
     const current = overlay === "notifications" ? notificationsReturn : overlay;
-    if (current === "profile") return "account";
-    if (current === "activity") return "activity";
+    // My activity is opened from the Profile page, so it keeps Profile highlighted.
+    if (current === "profile" || current === "activity") return "account";
+    if (current === "stories") return "stories";
     if (current === "events") return "events";
     return "home";
   }
@@ -316,7 +344,12 @@ export function HomeScreen(props: HomeScreenProps) {
     openDetail(notification.target.kind, notification.target.id);
   }
 
-  // Only events that have started accept posts and stories.
+  // Every event (any date), newest first: a story can be about one that ended long ago.
+  const storyEventChoices = events
+    .filter((event) => (event.kind ?? "event") === "event")
+    .sort((a, b) => b.eventDate.localeCompare(a.eventDate));
+
+  // Only events that have started accept posts.
   const eventChoices = events
     .filter((event) => (event.kind ?? "event") === "event" && event.eventStatus === "ongoing")
     .sort((a, b) => b.eventDate.localeCompare(a.eventDate));
@@ -327,7 +360,7 @@ export function HomeScreen(props: HomeScreenProps) {
       <BottomSheet visible={chooserOpen} onClose={() => setChooserOpen(false)} title="Capture a milestone">
         <View style={styles.chooser}>
           <OptionRow icon="camera-outline" label="Post" description="Take a photo or video for an event" onPress={() => startCapture("post")} />
-          <OptionRow icon="book-open-page-variant" label="Story" description="A photo with a longer student story" onPress={() => startCapture("story")} />
+          <OptionRow icon="book-open-page-variant" label="Story" description="A photo or video with a longer student story" onPress={() => startCapture("story")} />
           {canCreateEvent ? (
             <OptionRow icon="calendar-plus" label="New event" description="Create an event others can post to" onPress={() => startAdd("event")} />
           ) : null}
@@ -336,25 +369,22 @@ export function HomeScreen(props: HomeScreenProps) {
       <BottomSheet
         visible={sourceOpen}
         onClose={() => setSourceOpen(false)}
-        title={addTarget.kind === "story" ? "Photo for the story" : "Photo or video for the post"}
+        title="Take photo or video"
       >
+        {/* Android's camera can't offer photo and video in one launch, so the mode is chosen here. */}
         <View style={styles.chooser}>
-          <OptionRow icon="camera-outline" label="Take a photo" description="Open the camera now" onPress={() => void startWithSource("camera")} />
-          <OptionRow icon="image-multiple-outline" label="Choose from gallery" description="Pick something already on your phone" onPress={() => void startWithSource("gallery")} />
+          <OptionRow icon="camera-outline" label="Take photo" description="Open the camera" onPress={() => void startWithSource("camera", "photo")} />
+          <OptionRow icon="video-outline" label="Record video" description="Open the camera to record a short video" onPress={() => void startWithSource("camera", "video")} />
+          <OptionRow
+            icon="image-multiple-outline"
+            label="Choose from gallery"
+            description="Pick a photo or video already on your phone"
+            onPress={() => void startWithSource("gallery", "any")}
+          />
         </View>
       </BottomSheet>
       <BottomSheet visible={menuOpen} onClose={() => setMenuOpen(false)} title="More">
         <View style={styles.chooser}>
-          <OptionRow
-            icon="account-circle-outline"
-            label="My profile"
-            description="Edit your name, city and cost center"
-            onPress={() => {
-              setMenuOpen(false);
-              setDetailStack([]);
-              setOverlay("profile");
-            }}
-          />
           {isAdmin ? (
             <OptionRow
               icon="shield-account-outline"
@@ -363,6 +393,17 @@ export function HomeScreen(props: HomeScreenProps) {
               onPress={() => {
                 setMenuOpen(false);
                 setOverlay("admin");
+              }}
+            />
+          ) : null}
+          {canEditEvent ? (
+            <OptionRow
+              icon="calendar-edit"
+              label="Edit events"
+              description="Add details Google Calendar doesn't have"
+              onPress={() => {
+                setMenuOpen(false);
+                setOverlay("editEvents");
               }}
             />
           ) : null}
@@ -393,9 +434,15 @@ export function HomeScreen(props: HomeScreenProps) {
   /** Full-screen pages without the bottom bar, kept to the centered column on tablets. */
   function fullScreen(content: React.ReactNode) {
     return (
-      <View style={{ flex: 1, backgroundColor: captureLight.surface }}>
+      // Android: full-screen forms (create event/post/story, admin) shrink above the keyboard,
+      // since edge-to-edge stops adjustResize. iOS scroll views handle it themselves via
+      // automaticallyAdjustKeyboardInsets, which also scrolls the focused field into view.
+      <KeyboardAvoidingView
+        style={{ flex: 1, backgroundColor: captureLight.surface }}
+        behavior={Platform.OS === "android" ? "padding" : undefined}
+      >
         <ContentFrame fill>{content}</ContentFrame>
-      </View>
+      </KeyboardAvoidingView>
     );
   }
 
@@ -442,7 +489,7 @@ export function HomeScreen(props: HomeScreenProps) {
         onChangeLocation={onChangeEventLocation}
         onCaptureMedia={onCaptureMedia}
         onPickMedia={onPickMedia}
-        events={eventChoices}
+        events={addTarget.kind === "story" ? storyEventChoices : eventChoices}
         onSaveEvent={async (parent) => {
           const ok = await onSaveEvent(parent ? null : addCostCenter?.id ?? null, parent ? null : addCityForTarget.id, {
             kind: addTarget.kind,
@@ -451,7 +498,11 @@ export function HomeScreen(props: HomeScreenProps) {
           });
           if (ok) {
             setOverlay(null);
-            if (parent) setDetailStack([{ kind: "event", id: parent.id }]);
+            if (addTarget.kind === "story") {
+              // Stories live in their own section.
+              setDetailStack([]);
+              setOverlay("stories");
+            } else if (parent) setDetailStack([{ kind: "event", id: parent.id }]);
             setAddTarget({ kind: "event", parentEvent: null });
           }
         }}
@@ -460,7 +511,27 @@ export function HomeScreen(props: HomeScreenProps) {
   }
 
   if (overlay === "admin" && isAdmin) {
-    return fullScreen(<AdminScreen token={token} onClose={() => setOverlay(null)} />);
+    return fullScreen(<AdminScreen token={token} currentUser={user} onEventsChanged={() => void onReload?.()} onClose={() => setOverlay(null)} />);
+  }
+
+  if (editingEvent && canEditEvent) {
+    return withNav(
+      <>
+        <EditEventScreen
+          token={token}
+          event={editingEvent}
+          cities={cities}
+          costCenters={costCenters}
+          onSaved={() => {
+            setEditingEvent(null);
+            setHubRefresh((n) => n + 1);
+            void onReload?.();
+          }}
+        />
+        <StatusBar style="dark" />
+      </>,
+      { title: "Edit event", subtitle: editingEvent.title || "", onBack: () => setEditingEvent(null), onNotifications: showNotifications }
+    );
   }
 
   if (detail) {
@@ -473,7 +544,8 @@ export function HomeScreen(props: HomeScreenProps) {
             token={token}
             eventId={detail.id}
             initial={record}
-            refreshKey={events.length}
+            refreshKey={events.length + hubRefresh}
+            onEdit={canEditEvent ? (event) => setEditingEvent(event) : undefined}
             onOpenPost={(post) => openDetail("post", post.id)}
             onOpenStory={(story) => openDetail("story", story.id)}
             onContribute={(kind, parent) => startCapture(kind, parent)}
@@ -558,9 +630,19 @@ export function HomeScreen(props: HomeScreenProps) {
               if (reviewEventId) setReviewEventId(null);
               else setActivityView("mine");
             }
-          : undefined,
+          : () => setOverlay("profile"),
         onNotifications: showNotifications,
       }
+    );
+  }
+
+  if (overlay === "editEvents" && canEditEvent) {
+    return withNav(
+      <>
+        <EditEventsScreen token={token} onChanged={() => void onReload?.()} />
+        <StatusBar style="dark" />
+      </>,
+      { title: "Edit events", subtitle: "Add event details", onBack: () => setOverlay(null), onNotifications: showNotifications }
     );
   }
 
@@ -609,6 +691,10 @@ export function HomeScreen(props: HomeScreenProps) {
           onOpenAdmin={() => setOverlay("admin")}
           canManageAccess={canManageAccess}
           onOpenAccess={() => setOverlay("access")}
+          onOpenActivity={() => {
+            setActivityView("mine");
+            setOverlay("activity");
+          }}
           onLogout={onLogout}
           calendar={
             isSpecialAccess
@@ -625,6 +711,34 @@ export function HomeScreen(props: HomeScreenProps) {
         <StatusBar style="dark" />
       </>,
       { title: "Profile", subtitle: "", onNotifications: showNotifications }
+    );
+  }
+
+  if (overlay === "stories") {
+    return withNav(
+      <>
+        {showOffline ? (
+          <OfflineState variant={connection.status === "slow" ? "slow" : "offline"} onRetry={onReload} />
+        ) : (sessionLoading && events.length === 0) ? (
+          <ListLoader message="Loading stories..." />
+        ) : (
+          <StoriesScreen
+            events={events}
+            cities={cities}
+            canWrite={canAddStory}
+            onOpenStory={(story) => openDetail("story", story.id)}
+            onWrite={() => {
+              if (!addCity) {
+                popupAlert("No city available", "Cities have not loaded yet. Try again in a moment.");
+                return;
+              }
+              startCapture("story");
+            }}
+          />
+        )}
+        <StatusBar style="dark" />
+      </>,
+      { title: "Stories", onNotifications: showNotifications }
     );
   }
 

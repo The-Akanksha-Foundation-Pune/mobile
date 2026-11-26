@@ -5,7 +5,7 @@ const { requireAuth } = require("../middleware/auth");
 const prisma = require("../lib/prisma");
 const { verifyGoogleIdToken } = require("../services/googleAuth");
 const { findEmployeeCostCenter } = require("../services/employeeCostCenter");
-const { isBootstrapSuperAdmin, permissionsForRole } = require("../lib/permissions");
+const { isBootstrapSuperAdmin, permissionsForUser } = require("../lib/permissions");
 
 const router = express.Router();
 
@@ -69,7 +69,8 @@ function serializeUser(user) {
     costCenterName: user.costCenter?.name || "",
     costCenterPath: user.costCenter?.description || "",
     costCenterLocked: Boolean(user.costCenterLocked),
-    permissions: permissionsForRole(user.role),
+    canEditEvents: Boolean(user.canEditEvents),
+    permissions: permissionsForUser(user),
   };
 }
 
@@ -95,6 +96,12 @@ router.post("/google", async (req, res) => {
 
     const name = payload.name || userEmail.split("@")[0];
     const bootstrapSuperAdmin = isBootstrapSuperAdmin(userEmail);
+
+    // A person added in Access management has a placeholder Google id until they first sign in.
+    const invited = await prisma.user.findFirst({ where: { email: userEmail, googleSub: { startsWith: "pending:" } } });
+    if (invited) {
+      await prisma.user.update({ where: { id: invited.id }, data: { googleSub: payload.sub } });
+    }
 
     let user = await prisma.user.upsert({
       where: { googleSub: payload.sub },

@@ -13,6 +13,8 @@ type Props = {
   children?: ReactNode;
   radius?: number;
   onPress?: () => void;
+  /** The uri is a video: show its first frame. */
+  isVideo?: boolean;
 };
 
 const SCRIM = "11,15,25";
@@ -26,11 +28,11 @@ const SCRIM_BANDS = Array.from({ length: STEPS }, (_, index) => {
 });
 
 /** Image banner with a dark bottom scrim, a top-left badge and an overlay slot. */
-export function HeroMedia({ uri, height = 176, badge, children, radius = 0, onPress }: Props) {
+export function HeroMedia({ uri, height = 176, badge, children, radius = 0, onPress, isVideo = false }: Props) {
   const { c } = useCaptureTheme();
   return (
     <Pressable onPress={onPress} disabled={!onPress} style={[styles.frame, { height, borderRadius: radius, backgroundColor: c.surfaceContainer }]}>
-      <RemoteImage uri={uri} fallbackIconSize={32} />
+      <RemoteImage uri={uri} fallbackIconSize={32} isVideo={isVideo} fallbackIcon={isVideo ? "video-outline" : "image-outline"} />
       <View style={styles.scrim} pointerEvents="none">
         {SCRIM_BANDS.map((color, index) => (
           <View key={index} style={{ flex: 1, backgroundColor: color }} />

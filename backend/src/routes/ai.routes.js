@@ -1,4 +1,5 @@
 const express = require("express");
+const multer = require("multer");
 const { z } = require("zod");
 const { requireAuth } = require("../middleware/auth");
 const prisma = require("../lib/prisma");
@@ -299,5 +300,121 @@ router.post("/polish-description", requireAuth, async (req, res) => {
     return res.status(statusCode).json({ message: String(error?.message || "Failed to polish description.") });
   }
 });
+
+const MAX_AUDIO_MB = 20;
+const audioUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_AUDIO_MB * 1024 * 1024 } });
+
+/** Audio types phones and browsers record in, mapped to what Gemini accepts. */
+function geminiAudioMime(mimeType) {
+  const mime = String(mimeType || "").toLowerCase().split(";")[0].trim();
+  if (mime === "audio/m4a" || mime === "audio/x-m4a" || mime === "audio/mp4" || mime === "video/mp4") return "audio/aac";
+  if (mime === "audio/mpeg" || mime === "audio/mp3") return "audio/mp3";
+  if (mime === "audio/wav" || mime === "audio/x-wav" || mime === "audio/wave") return "audio/wav";
+  if (mime === "audio/webm" || mime === "video/webm" || mime === "audio/ogg" || mime === "audio/aac" || mime === "audio/flac") {
+    return mime === "video/webm" ? "audio/webm" : mime;
+  }
+  return null;
+}
+
+/** Sends the recording to Gemini and returns what was said, in English. */
+async function callGeminiTranscribe(buffer, mimeType) {
+  const apiKey = process.env.GOOGLE_AI_API_KEY;
+  if (!apiKey) {
+    const error = new Error("GOOGLE_AI_API_KEY is not configured on the backend.");
+    error.statusCode = 500;
+    throw error;
+  }
+  const body = {
+    contents: [
+      {
+        parts: [
+          {
+            text:
+              "Transcribe this audio recording. The speaker may use English, Hindi, Marathi or a mix. Return the speech as clear English text only, translating if needed, with normal punctuation. Do not add commentary, labels or quotation marks. If there is no speech, return an empty response.",
+          },
+          { inline_data: { mime_type: mimeType, data: buffer.toString("base64") } },
+        ],
+      },
+    ],
+    generationConfig: { temperature: 0, maxOutputTokens: 1500 },
+  };
+
+  let lastError = "Could not transcribe the recording.";
+  let rateLimited = false;
+  for (const model of getGeminiModels()) {
+    let response;
+    try {
+      response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      );
+    } catch (networkError) {
+      const error = new Error(`Unable to reach Google AI service (${String(networkError?.message || "network error")}).`);
+      error.statusCode = 503;
+      throw error;
+    }
+    const rawBody = await response.text();
+    const data = parseJsonSafely(rawBody);
+    if (response.ok) {
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      return parts.map((part) => part.text || "").join("").trim();
+    }
+    const message = data?.error?.message || rawBody || lastError;
+    if (response.status === 402) {
+      const error = new Error("Google AI credits for this app are used up. Ask a Super Admin to top up the AI Studio project.");
+      error.statusCode = 402;
+      throw error;
+    }
+    if (response.status === 429 && !isTierBlocked(message)) rateLimited = true;
+    if (response.status === 429 || response.status === 404) {
+      lastError = message;
+      continue;
+    }
+    const error = new Error(message);
+    error.statusCode = response.status;
+    throw error;
+  }
+  const error = new Error(
+    rateLimited ? "Google AI is busy right now. Try again in a few seconds." : "None of the configured Google AI models are available for this key."
+  );
+  error.statusCode = rateLimited ? 429 : 502;
+  throw error;
+}
+
+/** Speech to text for descriptions of events, posts and stories. Send the recording as multipart field "audio". */
+router.post(
+  "/transcribe",
+  requireAuth,
+  (req, res, next) => {
+    audioUpload.single("audio")(req, res, (err) => {
+      if (err) {
+        return res.status(err.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({
+          message: err.code === "LIMIT_FILE_SIZE" ? `Recording too long. The limit is ${MAX_AUDIO_MB} MB.` : err.message || "Upload rejected.",
+        });
+      }
+      next();
+    });
+  },
+  async (req, res) => {
+    if (!req.file || req.file.size === 0) {
+      return res.status(400).json({ message: "No recording received." });
+    }
+    const mimeType = geminiAudioMime(req.file.mimetype);
+    if (!mimeType) {
+      return res.status(400).json({ message: "This audio format isn't supported." });
+    }
+    try {
+      const text = await callGeminiTranscribe(req.file.buffer, mimeType);
+      if (!text) {
+        return res.status(422).json({ message: "Couldn't hear any speech. Try again closer to the microphone." });
+      }
+      return res.json({ text });
+    } catch (error) {
+      const statusCode = Number(error?.statusCode) || 500;
+      if (statusCode >= 500) console.error("AI transcribe error:", error);
+      return res.status(statusCode).json({ message: String(error?.message || "Could not transcribe the recording.") });
+    }
+  }
+);
 
 module.exports = router;

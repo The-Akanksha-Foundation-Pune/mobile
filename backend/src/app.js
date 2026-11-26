@@ -18,6 +18,8 @@ const accessRoutes = require("./routes/access.routes");
 const settingsRoutes = require("./routes/settings.routes");
 const prisma = require("./lib/prisma");
 const { getAllowedGoogleClientIds } = require("./services/googleAuth");
+const { isS3Configured, s3UrlForFileName } = require("./services/s3MediaStorage");
+const { isDriveFullyConfigured, streamDriveFile } = require("./services/drive");
 
 const app = express();
 
@@ -103,7 +105,26 @@ app.get("/health/db", async (_req, res) => {
 });
 
 const uploadsDir = path.join(__dirname, "..", "uploads");
+// Files still on this server's disk are served directly; anything else is looked up in S3.
+app.get("/media/drive/:fileId", async (req, res, next) => {
+  if (!isDriveFullyConfigured()) return res.status(404).end();
+  try {
+    await streamDriveFile(req.params.fileId, req, res);
+  } catch (error) {
+    next(error);
+  }
+});
 app.use("/media", express.static(uploadsDir));
+app.get("/media/:fileName", async (req, res, next) => {
+  if (!isS3Configured()) return next();
+  try {
+    const { url, maxAgeSeconds } = await s3UrlForFileName(req.params.fileName);
+    res.set("Cache-Control", `private, max-age=${maxAgeSeconds}`);
+    return res.redirect(302, url);
+  } catch (error) {
+    return next(error);
+  }
+});
 
 app.use("/api/auth", authRoutes);
 app.use("/api/ai", aiRoutes);
