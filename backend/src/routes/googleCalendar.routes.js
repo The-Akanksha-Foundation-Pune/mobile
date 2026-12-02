@@ -5,6 +5,7 @@ const { hasPermission } = require("../lib/permissions");
 const { deriveEventStatus } = require("../lib/eventStatus");
 const prisma = require("../lib/prisma");
 const googleCalendar = require("../services/googleCalendar");
+const { loadEventsBetween, matchIn } = require("../lib/duplicateEvents");
 
 const router = express.Router();
 
@@ -32,16 +33,42 @@ const importSchema = z.object({
   cityId: z.string().min(1).optional().nullable(),
 });
 
-/** Marks each Google event with the app event it was already imported as, if any. */
-async function annotateImported(events) {
-  const ids = events.map((event) => event.id);
-  if (ids.length === 0) return events;
-  const existing = await prisma.event.findMany({
-    where: { googleEventId: { in: ids } },
+/**
+ * App events (not posts or stories) that already cover these Google events: the same Google id, or
+ * the same title on overlapping dates (e.g. created by hand, or imported from another calendar copy).
+ * Returns a Map of Google event id -> { eventId, by: "google" | "match" }.
+ */
+async function findExisting(googleEvents) {
+  const result = new Map();
+  if (googleEvents.length === 0) return result;
+  const byId = await prisma.event.findMany({
+    where: { googleEventId: { in: googleEvents.map((event) => event.id) } },
     select: { id: true, googleEventId: true },
   });
-  const byGoogleId = new Map(existing.map((row) => [row.googleEventId, row.id]));
-  return events.map((event) => ({ ...event, importedEventId: byGoogleId.get(event.id) || null }));
+  for (const row of byId) result.set(row.googleEventId, { eventId: row.id, by: "google" });
+
+  const pending = googleEvents
+    .filter((event) => !result.has(event.id))
+    .map((event) => ({ event, fields: toAppEvent(event) }))
+    .filter((item) => item.fields);
+  if (pending.length === 0) return result;
+  const starts = pending.map((item) => item.fields.eventDate).sort();
+  const ends = pending.map((item) => item.fields.endDate || item.fields.eventDate).sort();
+  const existing = await loadEventsBetween(starts[0], ends[ends.length - 1]);
+  for (const { event, fields } of pending) {
+    const hit = matchIn(existing, { title: fields.title, start: fields.eventDate, end: fields.endDate });
+    if (hit) result.set(event.id, { eventId: hit.id, by: "match" });
+  }
+  return result;
+}
+
+/** Marks each Google event with the app event it already matches, if any. */
+async function annotateImported(events) {
+  const existing = await findExisting(events);
+  return events.map((event) => {
+    const hit = existing.get(event.id);
+    return { ...event, importedEventId: hit?.eventId || null, alreadyInApp: hit?.by === "match" };
+  });
 }
 
 /** Google gives a date (all-day) or an offset date-time; either way the first 10 chars are the local day. */
@@ -248,25 +275,28 @@ router.post("/import", requireAuth, requirePermission("import_events"), async (r
 
   const eventIds = [...new Set(parsed.data.eventIds)];
   try {
-    const alreadyImported = await prisma.event.findMany({
-      where: { googleEventId: { in: eventIds } },
-      select: { id: true, googleEventId: true },
-    });
-    const importedBefore = new Map(alreadyImported.map((row) => [row.googleEventId, row.id]));
-    const toFetch = eventIds.filter((id) => !importedBefore.has(id));
+    const toFetch = eventIds;
     const googleEvents = await googleCalendar.getEventsByIds({ userId: req.user.id, eventIds: toFetch });
     const fetched = new Map(googleEvents.map((event) => [event.id, event]));
+    // Anything already in the app, by Google id or by same title and start day, is skipped.
+    const importedBefore = await findExisting(googleEvents);
 
     const imported = [];
     const skipped = [];
     for (const googleId of eventIds) {
-      if (importedBefore.has(googleId)) {
-        skipped.push({ id: googleId, reason: "already_imported", eventId: importedBefore.get(googleId) });
-        continue;
-      }
       const googleEvent = fetched.get(googleId);
       if (!googleEvent || googleEvent.status === "cancelled") {
         skipped.push({ id: googleId, reason: "not_found" });
+        continue;
+      }
+      const already = importedBefore.get(googleId) || (await findExisting([googleEvent])).get(googleId);
+      if (already) {
+        skipped.push({
+          id: googleId,
+          title: googleEvent.title,
+          reason: already.by === "google" ? "already_imported" : "already_exists",
+          eventId: already.eventId,
+        });
         continue;
       }
       const fields = toAppEvent(googleEvent);

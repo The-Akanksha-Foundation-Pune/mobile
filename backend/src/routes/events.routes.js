@@ -15,6 +15,7 @@ const {
 } = require("../lib/allowedMedia");
 const { resolvePublicBaseUrl } = require("../lib/publicApiBase");
 const { resolveMediaUrlForClient } = require("../lib/resolveMediaUrl");
+const { findDuplicateEvent, duplicateMessage } = require("../lib/duplicateEvents");
 
 const router = express.Router();
 
@@ -64,6 +65,8 @@ const createEventSchema = z.object({
   /** Posts and stories attach to an event and inherit its date, type and location. */
   parentEventId: z.string().min(1).optional(),
   body: z.string().max(20000).optional(),
+  /** Posts only: "private" shows the post to its author alone. */
+  visibility: z.enum(["public", "private"]).optional(),
   /** Video length the phone reported, in seconds. Used only when the file itself can't be read (e.g. WebM). */
   durationSeconds: z.coerce.number().positive().max(86400).optional(),
 }).refine((data) => data.costCenterId || data.cityId || data.parentEventId, {
@@ -76,7 +79,7 @@ const eventInclude = {
   city: true,
   costCenter: { include: { city: true } },
   parentEvent: { select: { id: true, title: true } },
-  posts: { select: { kind: true, reviewStatus: true } },
+  posts: { select: { kind: true, reviewStatus: true, visibility: true, uploadedById: true } },
 };
 
 function buildCityFilter(cityId) {
@@ -86,9 +89,19 @@ function buildCityFilter(cityId) {
   };
 }
 
+/** General lists show public items only; private posts live in their own area (?visibility=private) for their author. */
+function visibleTo(user, wantPrivate = false) {
+  return wantPrivate ? { visibility: "private", uploadedById: user.id } : { visibility: "public" };
+}
+
 function countChildren(item, kind) {
   const live = deriveEventStatus(item) === "ongoing";
-  return (item.posts || []).filter((child) => child.kind === kind && (live || child.reviewStatus === "approved")).length;
+  return (item.posts || []).filter(
+    (child) =>
+      child.kind === kind &&
+      (live || child.reviewStatus === "approved") &&
+      child.visibility !== "private"
+  ).length;
 }
 
 function serializeEvent(item, req) {
@@ -114,7 +127,8 @@ function serializeEvent(item, req) {
     originalName: item.originalName,
     uploadedBy: item.uploadedById,
     uploadedByName: item.uploadedByName || item.uploadedBy?.name,
-    uploadedByEmail: item.uploadedBy?.email,
+    // Only reviewers see who to contact; everyone else just gets the name.
+    uploadedByEmail: req && hasPermission(req.user, "approve_post") ? item.uploadedBy?.email : undefined,
     createdAt: item.createdAt,
     reviewStatus: item.reviewStatus,
     reviewedAt: item.reviewedAt ? item.reviewedAt.toISOString() : null,
@@ -122,6 +136,7 @@ function serializeEvent(item, req) {
     reviewedByName: item.reviewer?.name || null,
     reviewedByRole: item.reviewer?.role || null,
     kind: item.kind || "event",
+    visibility: item.visibility || "public",
     parentEventId: item.parentEventId || null,
     parentTitle: item.parentEvent?.title || null,
     body: item.body || null,
@@ -149,6 +164,17 @@ async function attachReviewers(rows) {
 
 router.get("/", requireAuth, async (req, res) => {
   const { typeId, date, cityId, costCenterId, status, gallery, kind, parentEventId } = req.query;
+  // Repeated or nested query params arrive as arrays/objects; reject them and bad enum/date values up front.
+  const queryValues = [typeId, date, cityId, costCenterId, status, gallery, kind, parentEventId, req.query.visibility];
+  if (queryValues.some((value) => value !== undefined && typeof value !== "string")) {
+    return res.status(400).json({ message: "Invalid filter." });
+  }
+  if (kind !== undefined && !CONTENT_KINDS.includes(kind)) {
+    return res.status(400).json({ message: "Invalid kind." });
+  }
+  if (date !== undefined && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(new Date(`${date}T00:00:00.000Z`).getTime()))) {
+    return res.status(400).json({ message: "Invalid date. Use YYYY-MM-DD." });
+  }
 
   const where = {
     ...(kind ? { kind: String(kind) } : {}),
@@ -178,10 +204,15 @@ router.get("/", requireAuth, async (req, res) => {
     ? {}
     : { OR: [{ kind: "event" }, { reviewStatus: "approved" }, { uploadedById: req.user.id }] };
 
+  // Bounded list: ?limit (default 500, max 1000) and ?offset page through the rest.
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 500, 1), 1000);
+  const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
   const rows = await prisma.event.findMany({
-    where: { AND: [where, visibility] },
+    where: { AND: [where, visibility, visibleTo(req.user, req.query.visibility === "private")] },
     include: eventInclude,
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: limit,
+    skip: offset,
   });
   const filtered = status ? rows.filter((item) => deriveEventStatus(item) === String(status)) : rows;
 
@@ -190,6 +221,13 @@ router.get("/", requireAuth, async (req, res) => {
 
 router.get("/grouped", requireAuth, async (req, res) => {
   const allEvents = await prisma.event.findMany({
+    // Same rule as the main list: reviewers see everything public; everyone else only events and approved or own items.
+    where: {
+      AND: [
+        visibleTo(req.user),
+        hasPermission(req.user, "approve_post") ? {} : { OR: [{ kind: "event" }, { reviewStatus: "approved" }, { uploadedById: req.user.id }] },
+      ],
+    },
     include: { eventType: true, uploadedBy: true },
     orderBy: { createdAt: "desc" },
   });
@@ -213,7 +251,7 @@ router.get("/grouped", requireAuth, async (req, res) => {
       originalName: event.originalName,
       uploadedBy: event.uploadedById,
       uploadedByName: event.uploadedByName || event.uploadedBy.name,
-      uploadedByEmail: event.uploadedBy.email,
+      uploadedByEmail: hasPermission(req.user, "approve_post") ? event.uploadedBy.email : undefined,
       createdAt: event.createdAt,
     });
   }
@@ -224,12 +262,12 @@ router.get("/grouped", requireAuth, async (req, res) => {
 /** One event with the posts and stories attached to it. */
 router.get("/:id", requireAuth, async (req, res) => {
   const event = await prisma.event.findUnique({ where: { id: req.params.id }, include: eventInclude });
-  if (!event) {
+  if (!event || (event.visibility === "private" && event.uploadedById !== req.user.id)) {
     return res.status(404).json({ message: "Event not found." });
   }
   // While an event is live the page shows everything submitted so far; afterwards only approved items remain.
   const children = await prisma.event.findMany({
-    where: { parentEventId: event.id, ...(isLive(event) ? {} : { reviewStatus: "approved" }) },
+    where: { AND: [{ parentEventId: event.id, ...(isLive(event) ? {} : { reviewStatus: "approved" }) }, visibleTo(req.user)] },
     include: eventInclude,
     orderBy: { createdAt: "desc" },
   });
@@ -269,7 +307,7 @@ router.get("/:id", requireAuth, async (req, res) => {
 
 const updateEventSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
-  caption: z.string().trim().min(1).max(500).optional(),
+  caption: z.string().trim().min(1).max(5000).optional(),
   typeId: z.string().min(1).nullable().optional(),
   costCenterId: z.string().min(1).nullable().optional(),
   cityId: z.string().min(1).nullable().optional(),
@@ -291,7 +329,8 @@ router.patch("/:id", requireAuth, async (req, res) => {
   }
   const parsed = updateEventSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ message: "Invalid event details." });
+    const fields = [...new Set(parsed.error.issues.map((issue) => issue.path.join(".") || "details"))].join(", ");
+    return res.status(400).json({ message: `Check these fields: ${fields}.` });
   }
   const event = await prisma.event.findUnique({ where: { id: req.params.id } });
   if (!event || event.kind !== "event") {
@@ -303,6 +342,12 @@ router.patch("/:id", requireAuth, async (req, res) => {
   const endRaw = d.endDate === undefined ? (event.endDate ? event.endDate.toISOString().slice(0, 10) : null) : d.endDate;
   if (endRaw && endRaw < startRaw) {
     return res.status(400).json({ message: "The end date can't be before the start date." });
+  }
+  if (d.title !== undefined || d.eventDate || d.endDate !== undefined) {
+    const duplicate = await findDuplicateEvent({ title: d.title ?? event.title, start: startRaw, end: endRaw, excludeId: event.id });
+    if (duplicate) {
+      return res.status(409).json({ message: duplicateMessage(duplicate), code: "duplicate_event", eventId: duplicate.id });
+    }
   }
   if (d.typeId && !(await prisma.eventType.findUnique({ where: { id: d.typeId } }))) {
     return res.status(404).json({ message: "Selected event type does not exist." });
@@ -335,6 +380,83 @@ router.patch("/:id", requireAuth, async (req, res) => {
   }
 
   const updated = await prisma.event.update({ where: { id: event.id }, data, include: eventInclude });
+  return res.json(serializeEvent(updated, req));
+});
+
+/** Sets or replaces an event's photo. Needs the edit_event permission. */
+router.put("/:id/media", requireAuth, (req, res, next) => {
+  if (!hasPermission(req.user, "edit_event")) {
+    return res.status(403).json({ message: "You don't have access to edit events." });
+  }
+  upload.single("media")(req, res, (err) => {
+    if (err) {
+      if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE") {
+        return res.status(413).json({ message: `File too large. The limit is ${MAX_UPLOAD_MB} MB.` });
+      }
+      return res.status(400).json({ message: err.message || "Upload rejected." });
+    }
+    next();
+  });
+}, async (req, res) => {
+  const event = await prisma.event.findUnique({ where: { id: req.params.id } });
+  if (!event || event.kind !== "event") {
+    return res.status(404).json({ message: "Event not found." });
+  }
+  if (!req.file) {
+    return res.status(400).json({ message: "Choose a photo." });
+  }
+  if (!mimeMatchesDeclaredMediaType("photo", req.file.mimetype)) {
+    return res.status(400).json({ message: "Events take a photo. Choose an image file." });
+  }
+  const media = await optimizeImage({
+    buffer: req.file.buffer,
+    mimeType: req.file.mimetype || "application/octet-stream",
+    originalName: req.file.originalname,
+  });
+  let uploaded;
+  try {
+    uploaded = await uploadEventMedia({
+      buffer: media.buffer,
+      originalName: media.originalName,
+      mimeType: media.mimeType,
+      publicBaseUrl: resolvePublicBaseUrl(req),
+    });
+  } catch (err) {
+    if (err.code === "S3_NOT_CONFIGURED" || err.code === "DRIVE_NOT_CONFIGURED") {
+      return res.status(503).json({ message: "Media storage is not configured on the server." });
+    }
+    throw err;
+  }
+  const updated = await prisma.event.update({
+    where: { id: event.id },
+    data: {
+      mediaType: "photo",
+      mediaUrl: uploaded.mediaUrl,
+      mediaDriveFileId: uploaded.fileId,
+      originalName: req.file.originalname,
+    },
+    include: eventInclude,
+  });
+  return res.json(serializeEvent(updated, req));
+});
+
+const visibilitySchema = z.object({ visibility: z.enum(["public", "private"]) });
+
+/** The author of a post can switch it between public and private. */
+router.patch("/:id/visibility", requireAuth, async (req, res) => {
+  const parsed = visibilitySchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ message: "Choose public or private." });
+  }
+  const post = await prisma.event.findUnique({ where: { id: req.params.id } });
+  if (!post || post.kind !== "post" || post.uploadedById !== req.user.id) {
+    return res.status(404).json({ message: "Post not found." });
+  }
+  const updated = await prisma.event.update({
+    where: { id: post.id },
+    data: { visibility: parsed.data.visibility },
+    include: eventInclude,
+  });
   return res.json(serializeEvent(updated, req));
 });
 
@@ -462,6 +584,12 @@ router.post("/", requireAuth, (req, res, next) => {
   if (kind !== "post" && !title) {
     return res.status(400).json({ message: "Add a title." });
   }
+  if (kind === "event") {
+    const duplicate = await findDuplicateEvent({ title, start: eventDateRaw, end: endDateRaw });
+    if (duplicate) {
+      return res.status(409).json({ message: duplicateMessage(duplicate), code: "duplicate_event", eventId: duplicate.id });
+    }
+  }
 
   if (typeId) {
     const typeExists = await prisma.eventType.findUnique({ where: { id: typeId } });
@@ -529,10 +657,11 @@ router.post("/", requireAuth, (req, res, next) => {
       caption: parsed.data.caption.trim(),
       typeId,
       kind,
+      visibility: kind === "post" && parsed.data.visibility === "private" ? "private" : "public",
       parentEventId: parent ? parent.id : null,
       body: parsed.data.body?.trim() || null,
-      // Events are published as soon as they are created; only posts and stories go through review.
-      ...(kind === "event" ? { reviewStatus: "approved", approvedForGallery: true, reviewedAt: new Date() } : {}),
+      // Events and stories are published as soon as they are created; only posts go through review.
+      ...(kind === "event" || kind === "story" ? { reviewStatus: "approved", approvedForGallery: true, reviewedAt: new Date() } : {}),
       costCenterId: costCenter ? costCenter.id : parent?.costCenterId ?? null,
       eventDate: new Date(`${eventDateRaw}T00:00:00.000Z`),
       endDate: endDateRaw ? new Date(`${endDateRaw}T00:00:00.000Z`) : null,

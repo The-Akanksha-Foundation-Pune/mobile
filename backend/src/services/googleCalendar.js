@@ -1,4 +1,5 @@
 const { google } = require("googleapis");
+const { getJwtSecret } = require("../lib/jwtSecret");
 const jwt = require("jsonwebtoken");
 const prisma = require("../lib/prisma");
 
@@ -42,13 +43,13 @@ function createOAuthClient(redirectUri) {
 
 /** Signed, short-lived state so the callback can trust the user id, return URL and redirect URI. */
 function signState({ userId, returnUrl, redirectUri }) {
-  return jwt.sign({ sub: userId, returnUrl, redirectUri, purpose: STATE_PURPOSE }, process.env.JWT_SECRET || "dev-secret", {
+  return jwt.sign({ sub: userId, returnUrl, redirectUri, purpose: STATE_PURPOSE }, getJwtSecret(), {
     expiresIn: "15m",
   });
 }
 
 function verifyState(state) {
-  const decoded = jwt.verify(String(state || ""), process.env.JWT_SECRET || "dev-secret");
+  const decoded = jwt.verify(String(state || ""), getJwtSecret());
   if (decoded.purpose !== STATE_PURPOSE || !decoded.sub) {
     throw new Error("Invalid calendar connect state.");
   }

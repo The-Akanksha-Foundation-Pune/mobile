@@ -1,4 +1,5 @@
 const express = require("express");
+const { getJwtSecret } = require("../lib/jwtSecret");
 const jwt = require("jsonwebtoken");
 const { z } = require("zod");
 const { requireAuth } = require("../middleware/auth");
@@ -130,7 +131,7 @@ router.post("/google", async (req, res) => {
         role: user.role,
         email: user.email,
       },
-      process.env.JWT_SECRET || "dev-secret",
+      getJwtSecret(),
       { expiresIn: "1d" }
     );
 

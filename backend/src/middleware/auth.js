@@ -1,4 +1,5 @@
 const jwt = require("jsonwebtoken");
+const { getJwtSecret } = require("../lib/jwtSecret");
 const prisma = require("../lib/prisma");
 const { hasPermission } = require("../lib/permissions");
 
@@ -11,7 +12,7 @@ async function requireAuth(req, res, next) {
   const token = authHeader.slice("Bearer ".length);
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || "dev-secret");
+    const decoded = jwt.verify(token, getJwtSecret());
     const user = await prisma.user.findUnique({
       where: { id: decoded.sub },
     });

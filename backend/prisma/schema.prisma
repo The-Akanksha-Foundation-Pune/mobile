@@ -30,6 +30,11 @@ enum ReviewStatus {
   approved
 }
 
+enum Visibility {
+  public
+  private
+}
+
 enum ContentKind {
   event
   post
@@ -204,6 +209,8 @@ model Event {
   reviewedById       String?
   reviewedAt         DateTime?
   kind               ContentKind @default(event)
+  /// Private posts are shown only to the person who added them.
+  visibility         Visibility  @default(public)
   parentEventId      String?
   body               String?     @db.Text
   mediaType          MediaType
@@ -243,5 +250,6 @@ model Event {
   @@index([approvedForGallery])
   @@index([reviewStatus])
   @@index([kind])
+  @@index([visibility])
   @@index([parentEventId])
 }

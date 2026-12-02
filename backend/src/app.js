@@ -16,12 +16,16 @@ const notificationRoutes = require("./routes/notifications.routes");
 const adminRoutes = require("./routes/admin.routes");
 const accessRoutes = require("./routes/access.routes");
 const settingsRoutes = require("./routes/settings.routes");
+const rateLimit = require("express-rate-limit");
+const { corsOptions } = require("./lib/corsOptions");
 const prisma = require("./lib/prisma");
 const { getAllowedGoogleClientIds } = require("./services/googleAuth");
 const { isS3Configured, s3UrlForFileName } = require("./services/s3MediaStorage");
 const { isDriveFullyConfigured, streamDriveFile } = require("./services/drive");
 
 const app = express();
+// Behind Vercel / a proxy the real client IP is in X-Forwarded-For (needed for rate limiting).
+app.set("trust proxy", 1);
 
 app.use(
   helmet({
@@ -30,7 +34,7 @@ app.use(
     crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
   })
 );
-app.use(cors());
+app.use(cors(corsOptions));
 app.use(morgan("dev"));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -126,6 +130,15 @@ app.get("/media/:fileName", async (req, res, next) => {
   }
 });
 
+// Sign-in attempts: 30 per 15 minutes per IP.
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: Number(process.env.AUTH_RATE_LIMIT) || 30,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { message: "Too many attempts. Try again in a few minutes." },
+});
+app.use("/api/auth/google", authLimiter);
 app.use("/api/auth", authRoutes);
 app.use("/api/ai", aiRoutes);
 app.use("/api/types", eventTypeRoutes);
@@ -141,6 +154,10 @@ app.use("/api/access", accessRoutes);
 app.use("/api/settings", settingsRoutes);
 
 app.use((err, _req, res, _next) => {
+  // Client mistakes (malformed JSON, oversized body, ...) are 4xx, not server errors.
+  if (err && Number.isInteger(err.status) && err.status >= 400 && err.status < 500) {
+    return res.status(err.status).json({ message: err.type === "entity.parse.failed" ? "Request body is not valid JSON." : "Bad request." });
+  }
   console.error(err);
   res.status(500).json({ message: "Unexpected server error." });
 });
