@@ -6,7 +6,9 @@ cd "$(dirname "$0")/.."
 git pull --ff-only
 npm ci --omit=dev
 npx prisma generate
-npx prisma db push          # no --accept-data-loss: a destructive change stops the deploy
+# dbSetup builds DATABASE_URL from the DB_* settings, runs `prisma db push` (no --accept-data-loss:
+# a destructive change stops the deploy) and seeds base data without touching existing rows.
+node src/scripts/dbSetup.js
 if pm2 describe event-app-api >/dev/null 2>&1; then pm2 reload event-app-api --update-env; else pm2 start deploy/ecosystem.config.js; fi
 pm2 save
 sleep 3
