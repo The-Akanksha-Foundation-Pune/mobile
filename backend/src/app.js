@@ -24,8 +24,10 @@ const { isS3Configured, s3UrlForFileName } = require("./services/s3MediaStorage"
 const { isDriveFullyConfigured, streamDriveFile } = require("./services/drive");
 
 const app = express();
-// Behind Vercel / a proxy the real client IP is in X-Forwarded-For (needed for rate limiting).
-app.set("trust proxy", 1);
+// Behind proxies the real client IP is in X-Forwarded-For (needed for rate limiting).
+// TRUST_PROXY = number of proxy hops in front of this app (Vercel: 1; load balancer + nginx: 2).
+const trustProxyHops = Number(process.env.TRUST_PROXY);
+app.set("trust proxy", Number.isInteger(trustProxyHops) && trustProxyHops >= 0 ? trustProxyHops : 1);
 
 app.use(
   helmet({
