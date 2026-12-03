@@ -2,7 +2,7 @@
 module.exports = {
   apps: [
     {
-      name: "capture-api",
+      name: "event-app-api",
       cwd: __dirname + "/..",
       script: "src/server.js", // skips `npm start`'s prestart db push; the deploy script runs it explicitly
       instances: 1,
