@@ -4,6 +4,7 @@ const jwt = require("jsonwebtoken");
 const { z } = require("zod");
 const { requireAuth } = require("../middleware/auth");
 const prisma = require("../lib/prisma");
+const { deleteAccount } = require("../lib/accountDeletion");
 const { verifyGoogleIdToken } = require("../services/googleAuth");
 const { findEmployeeCostCenter } = require("../services/employeeCostCenter");
 const { isBootstrapSuperAdmin, permissionsForUser } = require("../lib/permissions");
@@ -172,6 +173,18 @@ router.get("/me", requireAuth, async (req, res) => {
     include: profileInclude,
   });
   return res.json(serializeUser(await applyEmployeeCostCenter(user)));
+});
+
+// Play Store / privacy requirement: people can erase their own account from inside the app.
+router.delete("/me", requireAuth, async (req, res) => {
+  if (req.body?.confirm !== "DELETE") {
+    return res.status(400).json({ message: 'Send { "confirm": "DELETE" } to delete your account.' });
+  }
+  const result = await deleteAccount(req.user);
+  if (!result.ok) {
+    return res.status(409).json({ message: "You are the only super admin. Make someone else a super admin before deleting your account." });
+  }
+  return res.json({ ok: true });
 });
 
 router.patch("/me", requireAuth, async (req, res) => {

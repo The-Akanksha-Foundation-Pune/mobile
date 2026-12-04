@@ -200,6 +200,16 @@ export async function fetchCurrentUser(token: string): Promise<User> {
   return parseJson<User>(response, "Session is invalid.");
 }
 
+export async function deleteAccount(token: string): Promise<void> {
+  const baseUrl = getApiBaseUrl();
+  const response = await apiFetch(`${baseUrl}/api/auth/me`, {
+    method: "DELETE",
+    headers: { ...authHeaders(token), "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm: "DELETE" }),
+  });
+  await readJsonResponse<{ ok: boolean }>(response, "Could not delete your account.");
+}
+
 export async function updateProfile(token: string, update: ProfileUpdate): Promise<User> {
   const baseUrl = getApiBaseUrl();
   const response = await apiFetch(`${baseUrl}/api/auth/me`, {

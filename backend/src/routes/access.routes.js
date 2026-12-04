@@ -1,4 +1,5 @@
 const express = require("express");
+const { DELETED_USER_SUB } = require("../lib/accountDeletion");
 const { z } = require("zod");
 const { requireAuth, requirePermission } = require("../middleware/auth");
 const prisma = require("../lib/prisma");
@@ -34,7 +35,7 @@ router.get("/roles", (_req, res) => {
 router.get("/users", async (req, res) => {
   const q = String(req.query.q || "").trim();
   const users = await prisma.user.findMany({
-    where: q ? { OR: [{ name: { contains: q } }, { email: { contains: q } }] } : undefined,
+    where: { googleSub: { not: DELETED_USER_SUB }, ...(q ? { OR: [{ name: { contains: q } }, { email: { contains: q } }] } : {}) },
     include: userInclude,
     orderBy: [{ name: "asc" }],
     take: 200,

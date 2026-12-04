@@ -39,6 +39,7 @@ import {
   fetchEventBootstrap,
   setUnauthorizedHandler,
   signInWithGoogle,
+  deleteAccount,
   uploadEvent,
   fetchSettings,
 } from "./services/api";
@@ -581,6 +582,35 @@ export default function App() {
     }
   }
 
+  function handleDeleteAccountPress() {
+    popupAlert(
+      "Delete your account?",
+      "This permanently deletes your profile and your private posts. Posts you shared publicly stay with the organisation, shown as \"Former member\". This cannot be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete account",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              try {
+                setIsLoading(true);
+                await deleteAccount(token);
+                if (Platform.OS !== "web") await GoogleSignin.signOut().catch(() => undefined);
+                handleLogout();
+                popupAlert("Account deleted", "Your account and private data have been removed.");
+              } catch (error) {
+                popupAlert("Could not delete account", (error as Error).message || "Please try again.");
+              } finally {
+                setIsLoading(false);
+              }
+            })();
+          },
+        },
+      ]
+    );
+  }
+
   function handleLogout() {
     if (Platform.OS === "web") {
       window.localStorage.removeItem(WEB_AUTH_TOKEN_KEY);
@@ -665,6 +695,7 @@ export default function App() {
       media={media}
       isLoading={isLoading}
       onLogout={handleLogout}
+      onDeleteAccount={handleDeleteAccountPress}
       onSelectMediaType={setMediaType}
       onChangeEventDate={setEventDate}
       onChangeEventTitle={setEventTitle}

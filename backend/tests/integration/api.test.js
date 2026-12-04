@@ -220,3 +220,28 @@ describe("transport / headers", () => {
     expect(small.body.length).toBeLessThanOrEqual(1); // bounded via ?limit (default 500)
   });
 });
+
+describe("account deletion", () => {
+  test("requires confirmation and auth", async () => {
+    expect((await request(app).delete("/api/auth/me")).status).toBe(401);
+    expect((await request(app).delete("/api/auth/me").set(as("user")).send({})).status).toBe(400);
+  });
+  test("deletes the user, keeps public posts as Former member, removes private posts", async () => {
+    const victim = await prisma.user.create({ data: { email: "gone@akanksha.org", name: "Gone", googleSub: "sub-gone", role: "user" } });
+    const base = { eventDate: new Date(), mediaType: "photo", mediaUrl: "/media/x.jpg", mediaDriveFileId: "f", originalName: "x.jpg", caption: "c", uploadedById: victim.id };
+    const pub = await prisma.event.create({ data: { ...base, title: "Public", kind: "post", visibility: "public" } });
+    const priv = await prisma.event.create({ data: { ...base, title: "Private", kind: "post", visibility: "private" } });
+    const res = await request(app).delete("/api/auth/me").set({ Authorization: `Bearer ${tok(victim)}` }).send({ confirm: "DELETE" });
+    expect(res.status).toBe(200);
+    expect(await prisma.user.findUnique({ where: { id: victim.id } })).toBeNull();
+    expect(await prisma.event.findUnique({ where: { id: priv.id } })).toBeNull();
+    const kept = await prisma.event.findUnique({ where: { id: pub.id }, include: { uploadedBy: true } });
+    expect(kept.uploadedBy.email).toBe("deleted-user@deleted.invalid");
+    expect(kept.uploadedByName).toBe("Former member");
+    expect((await request(app).get("/api/auth/me").set({ Authorization: `Bearer ${tok(victim)}` })).status).toBe(401);
+  });
+  test("last super admin cannot delete themselves", async () => {
+    const res = await request(app).delete("/api/auth/me").set(as("super_admin")).send({ confirm: "DELETE" });
+    expect(res.status).toBe(409);
+  });
+});

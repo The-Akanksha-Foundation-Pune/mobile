@@ -54,6 +54,7 @@ type HomeScreenProps = {
   media: SelectedMedia;
   isLoading: boolean;
   onLogout: () => void;
+  onDeleteAccount?: () => void;
   onSelectMediaType: (next: MediaMode) => void;
   onChangeEventDate: (next: string) => void;
   onChangeEventTitle: (next: string) => void;
@@ -100,6 +101,7 @@ export function HomeScreen(props: HomeScreenProps) {
     media,
     isLoading,
     onLogout,
+    onDeleteAccount,
     onSelectMediaType,
     onChangeEventDate,
     onChangeEventTitle,
@@ -726,6 +728,7 @@ export function HomeScreen(props: HomeScreenProps) {
             setOverlay("activity");
           }}
           onLogout={onLogout}
+          onDeleteAccount={onDeleteAccount}
           calendar={
             isSpecialAccess
               ? {
