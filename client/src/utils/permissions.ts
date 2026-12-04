@@ -4,8 +4,8 @@ import type { Permission, User, UserRole } from "../types/app";
 /** Mirror of the backend map, used only when a session predates the permissions field. */
 const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
   user: ["view_events", "add_post", "add_story"],
-  donor: ["view_events", "add_post", "add_story", "approve_post", "export_report"],
-  special: ["view_events", "add_post", "add_story", "approve_post", "export_report", "create_event", "import_events"],
+  donor: ["view_events", "add_post", "add_story", "approve_post", "export_report", "edit_event"],
+  special: ["view_events", "add_post", "add_story", "approve_post", "export_report", "create_event", "import_events", "edit_event"],
   super_admin: [
     "view_events",
     "add_post",
@@ -14,6 +14,7 @@ const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     "export_report",
     "create_event",
     "import_events",
+    "edit_event",
     "manage_settings",
     "manage_access",
   ],
@@ -27,7 +28,7 @@ export function can(user: User | null | undefined, permission: Permission): bool
 
 export const ROLE_OPTIONS: { id: UserRole; label: string; description: string }[] = [
   { id: "user", label: "Normal User", description: "Add posts and stories, view all events" },
-  { id: "donor", label: "Donor Team", description: "Also approve posts and export event reports" },
+  { id: "donor", label: "Donor Team", description: "Also approve posts, export reports and edit event details" },
   { id: "special", label: "Special Access", description: "Also create events and import from Google Calendar" },
   { id: "super_admin", label: "Super Admin", description: "Everything, including giving and removing access" },
 ];

@@ -5,12 +5,13 @@
 const BASE = ["view_events", "add_post", "add_story"];
 const REPORTING = ["approve_post", "export_report"];
 const EVENTS = ["create_event", "import_events"];
+const EDIT = ["edit_event"];
 
 const ROLE_PERMISSIONS = {
   user: [...BASE],
-  donor: [...BASE, ...REPORTING],
-  special: [...BASE, ...REPORTING, ...EVENTS],
-  super_admin: [...BASE, ...REPORTING, ...EVENTS, "manage_settings", "manage_access"],
+  donor: [...BASE, ...REPORTING, ...EDIT],
+  special: [...BASE, ...REPORTING, ...EVENTS, ...EDIT],
+  super_admin: [...BASE, ...REPORTING, ...EVENTS, ...EDIT, "manage_settings", "manage_access"],
 };
 
 const ROLE_LABELS = {
@@ -26,8 +27,14 @@ function permissionsForRole(role) {
   return ROLE_PERMISSIONS[role] || ROLE_PERMISSIONS.user;
 }
 
+/** Role permissions plus per-person grants (canEditEvents lets anyone edit event details). */
+function permissionsForUser(user) {
+  const base = permissionsForRole(user?.role);
+  return user?.canEditEvents && !base.includes("edit_event") ? [...base, "edit_event"] : base;
+}
+
 function hasPermission(user, permission) {
-  return permissionsForRole(user?.role).includes(permission);
+  return permissionsForUser(user).includes(permission);
 }
 
 /** Emails that become Super Admin at login (SUPER_ADMIN_EMAILS, comma separated) or the legacy admin@ prefix. */
@@ -40,4 +47,4 @@ function isBootstrapSuperAdmin(email) {
   return list.includes(normalized) || normalized.startsWith("admin@");
 }
 
-module.exports = { ROLE_PERMISSIONS, ROLE_LABELS, ROLES, permissionsForRole, hasPermission, isBootstrapSuperAdmin };
+module.exports = { ROLE_PERMISSIONS, ROLE_LABELS, ROLES, permissionsForRole, permissionsForUser, hasPermission, isBootstrapSuperAdmin };

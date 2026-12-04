@@ -1,4 +1,35 @@
+import { Platform } from "react-native";
 import { API_BASE_URL } from "../config/constants";
+
+function isNgrokHost(hostname: string): boolean {
+  return /\.ngrok(-free)?\.(app|dev|io)$/.test(hostname);
+}
+
+/**
+ * Web dev only: ngrok's free plan answers browser requests with a "You are about to visit"
+ * page, and an <img> can't send the header that skips it. When the web app itself is served
+ * over plain http (localhost or a LAN address), load media straight from the backend on that
+ * machine instead. EXPO_PUBLIC_WEB_MEDIA_BASE_URL overrides the default <page host>:4000.
+ */
+function webDevMediaOrigin(): string | null {
+  if (!__DEV__ || Platform.OS !== "web" || typeof window === "undefined") return null;
+  const override = process.env.EXPO_PUBLIC_WEB_MEDIA_BASE_URL;
+  if (override) return override.replace(/\/$/, "");
+  const { protocol, hostname } = window.location;
+  if (protocol !== "http:") return null; // an https page can't load http images
+  return `http://${hostname}:4000`;
+}
+
+function bypassNgrokOnWeb(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (!isNgrokHost(parsed.hostname)) return url;
+    const origin = webDevMediaOrigin();
+    return origin ? `${origin}${parsed.pathname}${parsed.search}` : url;
+  } catch {
+    return url;
+  }
+}
 
 function isLoopbackHost(hostname: string): boolean {
   return hostname === "127.0.0.1" || hostname === "localhost";
@@ -30,6 +61,10 @@ function publicApiOrigin(): string {
 
 /** Rewrite loopback/LAN media URLs so HTTPS web builds load files from the configured API host. */
 export function resolveEventMediaUrl(mediaUrl: string): string {
+  return bypassNgrokOnWeb(resolveMediaOrigin(mediaUrl));
+}
+
+function resolveMediaOrigin(mediaUrl: string): string {
   if (!mediaUrl) {
     return mediaUrl;
   }

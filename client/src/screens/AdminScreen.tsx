@@ -4,27 +4,24 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AI_POLISH_ENABLED } from "../config/constants";
 import {
-  createCityAdmin,
-  createCostCenterAdmin,
   deleteCalendarEntry,
   fetchAdminCalendar,
   fetchAdminEvents,
-  fetchAllCitiesAdmin,
   fetchAllCostCentersAdmin,
   fetchSettings,
-  moderateEvent,
   updateLimits,
   notifyEventDonors,
-  updateCostCenterAdmin,
   upsertCalendarEntry,
 } from "../services/api";
-import { filterAllowedCities } from "../config/cities";
-import type { CalendarEntry, City, CostCenter, EventItem } from "../types/app";
+import type { CalendarEntry, CostCenter, EventItem, User } from "../types/app";
+import { AccessScreen } from "./AccessScreen";
+import { EditEventsScreen } from "./EditEventsScreen";
 import { CaptureHeader } from "../components";
 import {
   Badge,
   CaptureButton,
   CaptureInput,
+  DateField,
   ChipGroup,
   EmptyState,
   IconButton,
@@ -34,66 +31,64 @@ import {
 import { useCaptureTheme, type CaptureColors } from "../theme/useCaptureTheme";
 import { contentKindOf, eventStatusPresentation, formatEventDate, reviewStatusOf, reviewStatusPresentation } from "../utils/eventPresenters";
 import { groupCostCentersByCity } from "../utils/costCenterGrouping";
+import { formatDuration } from "../utils/formatDuration";
 
 type AdminScreenProps = {
   token: string;
   onClose: () => void;
+  currentUser: User;
+  /** Reloads the app's events after an edit. */
+  onEventsChanged?: () => void;
 };
 
-type AdminTab = "events" | "calendar" | "cities" | "costCenters" | "limits";
+type AdminTab = "events" | "calendar" | "limits" | "people" | "editEvents";
 
 const TABS: { id: AdminTab; label: string }[] = [
   { id: "events", label: "Content" },
   { id: "calendar", label: "Calendar" },
-  { id: "cities", label: "Cities" },
-  { id: "costCenters", label: "Cost centers" },
   { id: "limits", label: "Limits" },
+  { id: "people", label: "People" },
+  { id: "editEvents", label: "Edit events" },
 ];
 
 
-/** Settings console for Super Admins: content status, calendar entries, cities and cost centers. */
-export function AdminScreen({ token, onClose }: AdminScreenProps) {
+/** Settings console for Super Admins: content status, calendar entries and limits. */
+export function AdminScreen({ token, onClose, currentUser, onEventsChanged }: AdminScreenProps) {
   const { c, type } = useCaptureTheme();
   const styles = useMemo(() => getStyles(c), [c]);
   const [tab, setTab] = useState<AdminTab>("events");
+  const [pageRefresh, setPageRefresh] = useState(0);
+  const editBackRef = useRef<(() => boolean) | null>(null);
   const [events, setEvents] = useState<EventItem[]>([]);
   const [calendar, setCalendar] = useState<CalendarEntry[]>([]);
-  const [cities, setCities] = useState<City[]>([]);
   const [costCenters, setCostCenters] = useState<CostCenter[]>([]);
   const [busy, setBusy] = useState(false);
-  const [newCityName, setNewCityName] = useState("");
-  const [newCityState, setNewCityState] = useState("");
   const [calendarTitle, setCalendarTitle] = useState("");
   const [calendarDate, setCalendarDate] = useState(new Date().toISOString().slice(0, 10));
   const [calendarLocation, setCalendarLocation] = useState("");
   const [calendarCostCenterId, setCalendarCostCenterId] = useState("");
   const [limitPosts, setLimitPosts] = useState("5");
-  const [limitStories, setLimitStories] = useState("1");
+  const [limitStories, setLimitStories] = useState("4");
   const [limitPolish, setLimitPolish] = useState("2");
-  const scrollRef = useRef<ScrollView>(null);
-  const [editingCostCenter, setEditingCostCenter] = useState<CostCenter | null>(null);
-  const [costCenterCode, setCostCenterCode] = useState("");
-  const [costCenterName, setCostCenterName] = useState("");
-  const [costCenterCityId, setCostCenterCityId] = useState("");
-  // Turned-off cost centers stay manageable here but can't be picked for new calendar entries.
+  const [limitVideos, setLimitVideos] = useState("2");
+  const [limitVideoSeconds, setLimitVideoSeconds] = useState("60");
+  // Only active cost centers can be picked for new calendar entries.
   const costCenterSections = useMemo(() => groupCostCentersByCity(costCenters.filter((item) => item.isActive)), [costCenters]);
-  const allCostCenterSections = useMemo(() => groupCostCentersByCity(costCenters), [costCenters]);
-  const activeCities = useMemo(() => cities.filter((city) => city.isActive), [cities]);
 
   async function refresh() {
-    const [adminEvents, adminCalendar, adminCities, adminCostCenters, settings] = await Promise.all([
+    const [adminEvents, adminCalendar, adminCostCenters, settings] = await Promise.all([
       fetchAdminEvents(token),
       fetchAdminCalendar(token),
-      fetchAllCitiesAdmin(token),
       fetchAllCostCentersAdmin(token),
       fetchSettings(token),
     ]);
     setLimitPosts(String(settings.limits.posts));
     setLimitStories(String(settings.limits.stories));
     setLimitPolish(String(settings.limits.polish));
+    setLimitVideos(String(settings.limits.videos));
+    setLimitVideoSeconds(String(settings.limits.videoSeconds));
     setEvents(adminEvents);
     setCalendar(adminCalendar);
-    setCities(filterAllowedCities(adminCities));
     setCostCenters(adminCostCenters);
     if (!calendarCostCenterId && adminCostCenters[0]) {
       setCalendarCostCenterId(adminCostCenters[0].id);
@@ -114,75 +109,6 @@ export function AdminScreen({ token, onClose }: AdminScreenProps) {
     } finally {
       setBusy(false);
     }
-  }
-
-  function updateEvent(eventId: string, patch: { approvedForGallery?: boolean }) {
-    return run("Update failed", async () => {
-      await moderateEvent({ token, eventId, ...patch });
-    });
-  }
-
-  function handleCreateCity() {
-    if (!newCityName.trim()) {
-      popupAlert("Missing city", "Enter a city name.");
-      return;
-    }
-    void run("Create city failed", async () => {
-      await createCityAdmin({ token, name: newCityName.trim(), state: newCityState.trim() || undefined });
-      setNewCityName("");
-      setNewCityState("");
-    });
-  }
-
-  function resetCostCenterForm() {
-    setEditingCostCenter(null);
-    setCostCenterCode("");
-    setCostCenterName("");
-    setCostCenterCityId("");
-  }
-
-  function startEditCostCenter(center: CostCenter) {
-    setEditingCostCenter(center);
-    setCostCenterCode(center.code);
-    setCostCenterName(center.name);
-    setCostCenterCityId(center.cityId || "");
-    // The form sits at the top of the tab; bring it into view.
-    scrollRef.current?.scrollTo({ y: 0, animated: true });
-  }
-
-  function handleSaveCostCenter() {
-    if (!costCenterCode.trim() || !costCenterName.trim() || !costCenterCityId) {
-      popupAlert("Missing fields", "Code, name and city are required.");
-      return;
-    }
-    const input = { code: costCenterCode.trim(), name: costCenterName.trim(), cityId: costCenterCityId };
-    const editing = editingCostCenter;
-    void run(editing ? "Update cost center failed" : "Create cost center failed", async () => {
-      if (editing) await updateCostCenterAdmin(token, editing.id, input);
-      else await createCostCenterAdmin(token, input);
-      resetCostCenterForm();
-    });
-  }
-
-  function handleToggleCostCenter(center: CostCenter) {
-    const turningOff = center.isActive;
-    popupAlert(
-      turningOff ? "Turn off cost center?" : "Turn on cost center?",
-      turningOff
-        ? `${center.code} will no longer be offered when choosing a cost center. Existing events keep it.`
-        : `${center.code} will be offered again when choosing a cost center.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: turningOff ? "Turn off" : "Turn on",
-          style: turningOff ? "destructive" : "default",
-          onPress: () =>
-            void run("Update cost center failed", async () => {
-              await updateCostCenterAdmin(token, center.id, { isActive: !turningOff });
-            }),
-        },
-      ]
-    );
   }
 
   function handleNotifyDonors(event: EventItem) {
@@ -226,20 +152,31 @@ export function AdminScreen({ token, onClose }: AdminScreenProps) {
     const posts = Number(limitPosts);
     const stories = Number(limitStories);
     const polish = Number(limitPolish);
+    const videos = Number(limitVideos);
+    const videoSeconds = Number(limitVideoSeconds);
     const valid = (value: number) => Number.isInteger(value) && value >= 0 && value <= 100;
-    if (!valid(posts) || !valid(stories) || !valid(polish)) {
+    if (!valid(posts) || !valid(stories) || !valid(polish) || !valid(videos)) {
       popupAlert("Check the numbers", "Limits must be whole numbers between 0 and 100.");
       return;
     }
+    if (!Number.isInteger(videoSeconds) || videoSeconds < 5 || videoSeconds > 600) {
+      popupAlert("Check the video length", "The longest video must be a whole number of seconds between 5 and 600 (10 minutes).");
+      return;
+    }
     void run("Save limits failed", async () => {
-      const result = await updateLimits(token, { posts, stories, polish });
+      const result = await updateLimits(token, { posts, stories, polish, videos, videoSeconds });
       setLimitPosts(String(result.limits.posts));
       setLimitStories(String(result.limits.stories));
       setLimitPolish(String(result.limits.polish));
+      setLimitVideos(String(result.limits.videos));
+      setLimitVideoSeconds(String(result.limits.videoSeconds));
+      const l = result.limits;
       popupAlert(
         "Saved",
-        `Each person can now add ${result.limits.posts} posts and ${result.limits.stories} ${result.limits.stories === 1 ? "story" : "stories"} per event${
-          AI_POLISH_ENABLED ? `, and polish each description ${result.limits.polish} ${result.limits.polish === 1 ? "time" : "times"} with AI` : ""
+        `Each person can now add ${l.posts} ${l.posts === 1 ? "post" : "posts"} (${l.videos === 0 ? "no videos" : `up to ${l.videos} as ${l.videos === 1 ? "video" : "videos"}`}) and ${l.stories} ${
+          l.stories === 1 ? "story" : "stories"
+        } per month. Videos can be up to ${formatDuration(l.videoSeconds)} long${
+          AI_POLISH_ENABLED ? `, and each description can be polished ${l.polish} ${l.polish === 1 ? "time" : "times"} with AI` : ""
         }.`
       );
     });
@@ -252,17 +189,44 @@ export function AdminScreen({ token, onClose }: AdminScreenProps) {
     ]);
   }
 
+  // People and Edit events are full pages with their own lists, so they replace the scrolling body.
+  if (tab === "people" || tab === "editEvents") {
+    return (
+      <SafeAreaView style={styles.safe} edges={["top"]}>
+        <CaptureHeader
+          title="Admin console"
+          subtitle={tab === "people" ? "Add people and manage access" : "Edit event details"}
+          onBack={() => {
+            // An open edit form closes first; a second tap leaves the console.
+            if (!editBackRef.current?.()) onClose();
+          }}
+          right={<IconButton icon="refresh" size={44} onPress={() => setPageRefresh((n) => n + 1)} accessibilityLabel="Refresh" />}
+        />
+        <View style={styles.content}>
+          <PillTabs tabs={TABS} activeId={tab} onSelect={(id) => setTab(id as AdminTab)} variant="inverse" size="md" wrap />
+        </View>
+        <View style={{ flex: 1 }}>
+          {tab === "people" ? (
+            <AccessScreen token={token} currentUser={currentUser} refreshKey={pageRefresh} />
+          ) : (
+            <EditEventsScreen token={token} onChanged={onEventsChanged} refreshKey={pageRefresh} backRef={editBackRef} />
+          )}
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <CaptureHeader
         title="Admin console"
-        subtitle="Content, calendar, cities and cost centers"
+        subtitle="Content, calendar and limits"
         onBack={onClose}
         right={<IconButton icon="refresh" size={44} onPress={() => void refresh()} accessibilityLabel="Refresh" />}
       />
 
-      <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <PillTabs tabs={TABS} activeId={tab} onSelect={(id) => setTab(id as AdminTab)} variant="inverse" size="md" />
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
+        <PillTabs tabs={TABS} activeId={tab} onSelect={(id) => setTab(id as AdminTab)} variant="inverse" size="md" wrap />
 
         {tab === "events" ? (
           events.length === 0 ? (
@@ -293,18 +257,6 @@ export function AdminScreen({ token, onClose }: AdminScreenProps) {
                       {kind !== "event" ? <Badge label={review.label} tone={review.tone} pill /> : null}
                     </View>
                     <View style={[styles.actions, { borderTopColor: c.cardBorder }]}>
-                      {kind !== "event" ? (
-                        <CaptureButton
-                        label={event.approvedForGallery ? "Approved" : "Approve"}
-                        variant={event.approvedForGallery ? "secondary" : "success"}
-                        size="sm"
-                        icon={event.approvedForGallery ? "check-circle" : "check"}
-                        iconColor={event.approvedForGallery ? c.statusSuccess : undefined}
-                        disabled={busy}
-                        onPress={() => void updateEvent(event.id, { approvedForGallery: !event.approvedForGallery })}
-                        style={styles.grow}
-                      />
-                      ) : null}
                       {event.costCenterId ? <TextButton label="Notify donors" icon="send-outline" onPress={() => handleNotifyDonors(event)} /> : null}
                     </View>
                   </View>
@@ -319,7 +271,7 @@ export function AdminScreen({ token, onClose }: AdminScreenProps) {
             <View style={styles.card}>
               <Text style={[type.headlineSm, { color: c.onSurface }]}>Add calendar entry</Text>
               <CaptureInput label="Title" value={calendarTitle} onChangeText={setCalendarTitle} placeholder="e.g. Annual Health Camp" />
-              <CaptureInput label="Date" value={calendarDate} onChangeText={setCalendarDate} placeholder="YYYY-MM-DD" autoCapitalize="none" />
+              <DateField label="Date" value={calendarDate} onChange={setCalendarDate} />
               <CaptureInput label="Location" value={calendarLocation} onChangeText={setCalendarLocation} placeholder="Venue or centre" />
               <Text style={[type.labelMd, { color: c.onSurfaceVariant }]}>Cost center</Text>
               {costCenterSections.map((section) => (
@@ -363,13 +315,24 @@ export function AdminScreen({ token, onClose }: AdminScreenProps) {
             <View style={styles.card}>
               <Text style={[type.headlineSm, { color: c.onSurface }]}>Per-person limits</Text>
               <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>
-                How many posts and stories one person may add to a single event. Pending and approved items both count. Super Admins are not limited.
+                How many posts one person may add to a single event, and how many stories one person may publish each month (stories are their own section, so they aren't counted per event). Pending and approved items both count. Super Admins are not limited.
               </Text>
               <CaptureInput label="Posts per person, per event" value={limitPosts} onChangeText={setLimitPosts} keyboardType="number-pad" placeholder="5" />
-              <CaptureInput label="Stories per person, per event" value={limitStories} onChangeText={setLimitStories} keyboardType="number-pad" placeholder="1" />
-              {AI_POLISH_ENABLED ? null : (
-                <CaptureButton label="Save limits" icon="content-save-outline" onPress={handleSaveLimits} loading={busy} />
-              )}
+              <CaptureInput label="Stories per person, per month" value={limitStories} onChangeText={setLimitStories} keyboardType="number-pad" placeholder="4" />
+            </View>
+            <View style={styles.card}>
+              <Text style={[type.headlineSm, { color: c.onSurface }]}>Videos</Text>
+              <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>
+                How many of a person's posts on one event may be videos (they still count toward the posts limit), and the longest video anyone may upload. Set video posts to 0 to allow photos only. Super Admins are not limited.
+              </Text>
+              <CaptureInput label="Video posts per person, per event" value={limitVideos} onChangeText={setLimitVideos} keyboardType="number-pad" placeholder="2" />
+              <CaptureInput
+                label={`Longest video, in seconds${Number(limitVideoSeconds) >= 60 ? ` (${formatDuration(Number(limitVideoSeconds))})` : ""}`}
+                value={limitVideoSeconds}
+                onChangeText={setLimitVideoSeconds}
+                keyboardType="number-pad"
+                placeholder="60"
+              />
             </View>
             {AI_POLISH_ENABLED ? (
               <View style={styles.card}>
@@ -378,101 +341,12 @@ export function AdminScreen({ token, onClose }: AdminScreenProps) {
                   How many times "Polish with AI" may run on one description while writing a post, story or event. Each run calls Google Gemini. Set 0 to turn it off. Applies to everyone, including Super Admins.
                 </Text>
                 <CaptureInput label="Polishes per description" value={limitPolish} onChangeText={setLimitPolish} keyboardType="number-pad" placeholder="2" />
-                <CaptureButton label="Save limits" icon="content-save-outline" onPress={handleSaveLimits} loading={busy} />
               </View>
             ) : null}
+            <CaptureButton label="Save limits" icon="content-save-outline" onPress={handleSaveLimits} loading={busy} />
           </View>
         ) : null}
 
-        {tab === "cities" ? (
-          <View style={styles.list}>
-            <View style={styles.card}>
-              <Text style={[type.headlineSm, { color: c.onSurface }]}>Add city</Text>
-              <CaptureInput label="City name" value={newCityName} onChangeText={setNewCityName} placeholder="e.g. Nagpur" />
-              <CaptureInput label="State" value={newCityState} onChangeText={setNewCityState} placeholder="e.g. Maharashtra" />
-              <CaptureButton label="Create city" icon="plus" onPress={handleCreateCity} loading={busy} />
-            </View>
-            {cities.map((city) => (
-              <View key={city.id} style={[styles.card, styles.cityRow]}>
-                <View style={[styles.cityIcon, { backgroundColor: c.surfaceContainerHigh }]}>
-                  <MaterialCommunityIcons name="city-variant-outline" size={20} color={c.primary} />
-                </View>
-                <View style={styles.grow}>
-                  <Text style={[type.labelLg, { color: c.onSurface }]}>{city.name}</Text>
-                  <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>{city.state || "State not set"}</Text>
-                </View>
-                <Badge label={city.isActive ? "Active" : "Inactive"} tone={city.isActive ? "success" : "neutral"} pill />
-              </View>
-            ))}
-          </View>
-        ) : null}
-
-        {tab === "costCenters" ? (
-          <View style={styles.list}>
-            <View style={styles.card}>
-              <Text style={[type.headlineSm, { color: c.onSurface }]}>{editingCostCenter ? `Edit ${editingCostCenter.code}` : "Add cost center"}</Text>
-              {editingCostCenter?.financeId ? (
-                <Text style={[type.bodySm, { color: c.statusWarning }]}>
-                  This cost center comes from Finance. If Finance sync is on, its name, city and status are replaced by Finance's values on the next sync.
-                </Text>
-              ) : null}
-              <CaptureInput label="Code" value={costCenterCode} onChangeText={setCostCenterCode} placeholder="e.g. COACH-PUNE" autoCapitalize="characters" />
-              <CaptureInput label="Name" value={costCenterName} onChangeText={setCostCenterName} placeholder="e.g. Coaches - Pune" />
-              <Text style={[type.labelMd, { color: c.onSurfaceVariant }]}>City</Text>
-              <ChipGroup options={activeCities.map((city) => ({ id: city.id, label: city.name }))} valueId={costCenterCityId} onChange={setCostCenterCityId} />
-              <View style={styles.formActions}>
-                {editingCostCenter ? <CaptureButton label="Cancel" variant="secondary" onPress={resetCostCenterForm} disabled={busy} style={styles.grow} /> : null}
-                <CaptureButton
-                  label={editingCostCenter ? "Save changes" : "Create cost center"}
-                  icon={editingCostCenter ? "content-save-outline" : "plus"}
-                  onPress={handleSaveCostCenter}
-                  loading={busy}
-                  style={styles.grow}
-                />
-              </View>
-            </View>
-
-            {allCostCenterSections.length === 0 ? (
-              <EmptyState icon="tag-outline" title="No cost centers" message="Cost centers you add appear here, grouped by city." />
-            ) : (
-              allCostCenterSections.map((section) => (
-                <View key={section.cityId} style={styles.group}>
-                  <View style={styles.groupHead}>
-                    <MaterialCommunityIcons name="map-marker-outline" size={16} color={c.tertiary} />
-                    <Text style={[type.labelSm, { color: c.tertiary }]}>{section.cityName.toUpperCase()}</Text>
-                  </View>
-                  {section.data.map((center) => (
-                    <View key={center.id} style={styles.card}>
-                      <View style={styles.cardHead}>
-                        <View style={styles.grow}>
-                          <Text style={[type.labelLg, { color: c.onSurface }]}>{center.code}</Text>
-                          <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>{center.name}</Text>
-                        </View>
-                        <Badge label={center.isActive ? "Active" : "Off"} tone={center.isActive ? "success" : "neutral"} pill />
-                      </View>
-                      <View style={styles.tags}>
-                        <TagChip icon="account-heart-outline" label={`${center.donorCount ?? 0} ${center.donorCount === 1 ? "donor" : "donors"}`} />
-                        {center.financeId ? <TagChip icon="sync" label="From Finance" /> : null}
-                      </View>
-                      <View style={[styles.actions, styles.actionsEnd, { borderTopColor: c.cardBorder }]}>
-                        <CaptureButton label="Edit" variant="secondary" size="sm" icon="pencil-outline" disabled={busy} onPress={() => startEditCostCenter(center)} />
-                        <CaptureButton
-                          label={center.isActive ? "Turn off" : "Turn on"}
-                          variant="secondary"
-                          size="sm"
-                          icon={center.isActive ? "toggle-switch-off-outline" : "toggle-switch-outline"}
-                          iconColor={center.isActive ? c.statusDanger : c.statusSuccess}
-                          disabled={busy}
-                          onPress={() => handleToggleCostCenter(center)}
-                        />
-                      </View>
-                    </View>
-                  ))}
-                </View>
-              ))
-            )}
-          </View>
-        ) : null}
       </ScrollView>
     </SafeAreaView>
   );
@@ -497,10 +371,7 @@ function getStyles(c: CaptureColors) {
     badges: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
     actions: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 10, borderTopWidth: 1 },
     actionsEnd: { justifyContent: "flex-end" },
-    formActions: { flexDirection: "row", gap: 10 },
     group: { gap: 8 },
     groupHead: { flexDirection: "row", alignItems: "center", gap: 4 },
-    cityRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-    cityIcon: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
   });
 }

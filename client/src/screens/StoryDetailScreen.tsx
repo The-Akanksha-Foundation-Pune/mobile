@@ -2,8 +2,9 @@ import { useMemo } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { AvatarInitials, Badge, EmptyState, HeroMedia, TextButton } from "../components/capture";
+import { AvatarInitials, Badge, EmptyState, HeroMedia, TextButton, VideoPlayer } from "../components/capture";
 import type { EventItem } from "../types/app";
+import { readingTime } from "./StoriesScreen";
 import { useCaptureTheme, type CaptureColors } from "../theme/useCaptureTheme";
 import { authorName, formatEventDate, placeOf, reviewStatusOf, reviewStatusPresentation } from "../utils/eventPresenters";
 
@@ -35,11 +36,17 @@ export function StoryDetailScreen({ story, onOpenParent, showReviewStatus = fals
   return (
     <SafeAreaView style={styles.safe} edges={[]}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <HeroMedia uri={story.mediaUrl} height={260} badge={{ icon: "book-open-page-variant", label: "Deep Story", iconColor: c.brandSun }}>
+        <HeroMedia uri={story.mediaUrl} isVideo={story.mediaType === "video"} height={260} badge={{ icon: "book-open-page-variant", label: "Story", iconColor: c.brandSun }}>
           <Text style={[type.headlineMd, styles.heroTitle]} numberOfLines={3}>
             {story.title || "Untitled story"}
           </Text>
         </HeroMedia>
+
+        {story.mediaType === "video" && story.mediaUrl ? (
+          <View style={styles.section}>
+            <VideoPlayer uri={story.mediaUrl} style={{ aspectRatio: 16 / 9, borderRadius: 12 }} />
+          </View>
+        ) : null}
 
         <View style={styles.section}>
           <View style={styles.authorRow}>
@@ -51,9 +58,9 @@ export function StoryDetailScreen({ story, onOpenParent, showReviewStatus = fals
           </View>
           <View style={styles.metaRow}>
             <MaterialCommunityIcons name="calendar-today" size={13} color={c.onSurfaceVariant} />
-            <Text style={[type.labelSm, { color: c.onSurfaceVariant }]} numberOfLines={1}>
-              {formatEventDate(story.eventDate)}
-              {placeOf(story) ? ` • ${placeOf(story)}` : ""}
+            <Text style={[type.labelSm, { color: c.onSurfaceVariant, flexShrink: 1 }]} numberOfLines={1}>
+              {formatEventDate((story.createdAt || story.eventDate).slice(0, 10))}
+              {placeOf(story) ? ` • ${placeOf(story)}` : ""} • {readingTime(story)}
             </Text>
           </View>
 
@@ -70,9 +77,9 @@ export function StoryDetailScreen({ story, onOpenParent, showReviewStatus = fals
             <View style={[styles.linked, { backgroundColor: c.surfaceContainerLow }]}>
               <MaterialCommunityIcons name="link-variant" size={16} color={c.tertiary} />
               <Text style={[type.labelMd, { color: c.onSurface, flex: 1 }]} numberOfLines={1}>
-                From {story.parentTitle || "an event"}
+                Related event: {story.parentTitle || "an event"}
               </Text>
-              {onOpenParent ? <TextButton label="View Hub" onPress={() => onOpenParent(story.parentEventId as string)} /> : null}
+              {onOpenParent ? <TextButton label="View event" onPress={() => onOpenParent(story.parentEventId as string)} /> : null}
             </View>
           ) : null}
         </View>

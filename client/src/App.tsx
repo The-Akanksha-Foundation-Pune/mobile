@@ -12,6 +12,8 @@ import {
   GOOGLE_WEB_CLIENT_ID,
 } from "./config/constants";
 import { configureGoogleSignin } from "./services/googleSignin";
+
+const ALLOWED_EMAIL_DOMAIN = "akanksha.org";
 import { useAppRoute } from "./hooks/useAppRoute";
 import { HomeScreen } from "./screens/HomeScreen";
 import { LoginScreen } from "./screens/LoginScreen";
@@ -19,6 +21,8 @@ import { NotFoundScreen } from "./screens/NotFoundScreen";
 import { Appearance } from "react-native";
 import { useFonts } from "expo-font";
 import { CardPreview } from "./dev/CardPreview";
+import { AddEventPreview } from "./dev/AddEventPreview";
+import { StoriesPreview, StoryDetailPreview } from "./dev/StoriesPreview";
 import { CalendarEventsPreview, ProfilePreview } from "./dev/ProfilePreview";
 import { Inter_400Regular, Inter_600SemiBold, Inter_700Bold } from "@expo-google-fonts/inter";
 import {
@@ -33,11 +37,18 @@ import {
   fetchCostCenters,
   fetchCurrentUser,
   fetchEventBootstrap,
+  setUnauthorizedHandler,
   signInWithGoogle,
+  deleteAccount,
   uploadEvent,
+  fetchSettings,
 } from "./services/api";
 import { getDummyCostCenters, USE_DUMMY_HUB_DATA } from "./data/dummyHubData";
-import type { City, ContentKind, CostCenter, EventItem, MediaMode, SelectedMedia, User } from "./types/app";
+import { formatDuration } from "./utils/formatDuration";
+
+/** Used until the admin setting has loaded (matches the server default). */
+const DEFAULT_MAX_VIDEO_SECONDS = 60;
+import type { City, ContentKind, CostCenter, EventItem, MediaMode, SelectedMedia, User, Visibility } from "./types/app";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -279,6 +290,12 @@ export default function App() {
         popupAlert("Google sign-in cancelled", "Please try again to continue.");
         return;
       }
+      const pickedEmail = String(signInResult.data.user?.email || "").toLowerCase();
+      if (pickedEmail && !pickedEmail.endsWith(`@${ALLOWED_EMAIL_DOMAIN}`)) {
+        await GoogleSignin.signOut().catch(() => undefined);
+        popupAlert("Use your Akanksha account", `${pickedEmail} can't be used here. Please sign in with your @${ALLOWED_EMAIL_DOMAIN} email address.`);
+        return;
+      }
       let idToken = signInResult.data.idToken;
       // Some Android builds can return a null idToken from signIn(),
       // but getTokens() still returns it for the active account.
@@ -310,6 +327,13 @@ export default function App() {
         popupAlert(
           "Google sign-in setup",
           "Android OAuth is misconfigured. In Google Cloud Console, open the Android OAuth client for package org.akanksha.capture and add your app SHA-1 fingerprints (run npm run google:setup in client/ for exact values). Then rebuild and reinstall the app."
+        );
+        return;
+      }
+      if (/non-recoverable|no credential|NoCredential|not allowed|access_denied/i.test(message)) {
+        popupAlert(
+          "Use your Akanksha account",
+          `Sign-in failed. Only @${ALLOWED_EMAIL_DOMAIN} email addresses can use this app. Please choose your Akanksha account. Personal Gmail accounts are not accepted.`
         );
         return;
       }
@@ -362,6 +386,22 @@ export default function App() {
     }
   }
 
+  // Any request answered with 401 (expired or invalid token) signs the person out, once.
+  const sessionEndedRef = useRef(false);
+  useEffect(() => {
+    sessionEndedRef.current = false;
+    if (!token) return;
+    setUnauthorizedHandler(() => {
+      if (sessionEndedRef.current) return;
+      sessionEndedRef.current = true;
+      handleLogout();
+      if (Platform.OS === "web") setLoginError("Session expired. Please sign in again.");
+      else popupAlert("Session expired", "Please sign in again.");
+    });
+    return () => setUnauthorizedHandler(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
   async function hydrateAuthenticatedSession() {
     try {
       const me = await fetchCurrentUser(token);
@@ -377,35 +417,85 @@ export default function App() {
     }
   }
 
-  /** Opens the camera; resolves true when a photo or video was taken. */
-  async function handleCaptureFromCamera(): Promise<boolean> {
+  /** Longest video allowed (admin setting), fetched when needed and kept for a few minutes. */
+  const videoLimitRef = useRef<{ seconds: number; fetchedAt: number } | null>(null);
+  async function getMaxVideoSeconds(): Promise<number> {
+    const cached = videoLimitRef.current;
+    if (cached && Date.now() - cached.fetchedAt < 5 * 60_000) return cached.seconds;
+    try {
+      const { limits } = await fetchSettings(token);
+      const seconds = limits.videoSeconds || DEFAULT_MAX_VIDEO_SECONDS;
+      videoLimitRef.current = { seconds, fetchedAt: Date.now() };
+      return seconds;
+    } catch {
+      // The server still enforces the real limit; this only sets the camera's stop point.
+      return cached?.seconds ?? DEFAULT_MAX_VIDEO_SECONDS;
+    }
+  }
+
+  /** Rejects a picked video that runs past the limit; the picker reports duration in ms. */
+  function videoTooLong(asset: ImagePicker.ImagePickerAsset, maxSeconds: number) {
+    if (asset.type !== "video" || typeof asset.duration !== "number" || asset.duration <= 0) return false;
+    const seconds = asset.duration / 1000;
+    if (seconds <= maxSeconds + 1) return false;
+    popupAlert(
+      "Video too long",
+      `Videos can be at most ${formatDuration(maxSeconds)} long; this one is ${formatDuration(seconds)}. Trim it first, or record a shorter one.`
+    );
+    return true;
+  }
+
+  /**
+   * Opens the camera; resolves true when a photo or video was taken. `as` picks the mode when the
+   * caller chooses it in the same tap (state set just before would not be visible here yet).
+   */
+  async function handleCaptureFromCamera(as?: MediaMode): Promise<boolean> {
+    const type = as ?? mediaType;
+    if (as) setMediaType(as);
     const permission = await ImagePicker.requestCameraPermissionsAsync();
     if (!permission.granted) {
       popupAlert("Permission needed", "Camera permission is required.");
       return false;
     }
 
+    const maxSeconds = type === "video" ? await getMaxVideoSeconds() : DEFAULT_MAX_VIDEO_SECONDS;
     const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: mediaType === "photo" ? ["images"] : ["videos"],
+      mediaTypes: type === "photo" ? ["images"] : ["videos"],
       quality: 0.7,
-      videoMaxDuration: 60,
+      // Recording stops on its own at the admin's limit.
+      videoMaxDuration: maxSeconds,
     });
 
     if (!result.canceled && result.assets[0]) {
+      if (videoTooLong(result.assets[0], maxSeconds)) return false;
       setMedia(result.assets[0]);
       return true;
     }
     return false;
   }
 
-  /** Picks from the photo library; resolves true when something was chosen. */
-  async function handlePickFromLibrary(): Promise<boolean> {
+  /**
+   * Picks from the photo library; resolves true when something was chosen. "any" shows photos and
+   * videos together and takes the mode from what was picked; otherwise it shows only that kind.
+   */
+  async function handlePickFromLibrary(as?: MediaMode | "any"): Promise<boolean> {
+    const choice = as ?? mediaType;
+    if (choice !== "any") setMediaType(choice);
+    const onlyVideo = choice === "video";
+    // Fetch the limit for any picker that can return a video.
+    const maxSeconds = choice === "photo" ? DEFAULT_MAX_VIDEO_SECONDS : await getMaxVideoSeconds();
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: mediaType === "photo" ? ["images"] : ["videos"],
+      mediaTypes: choice === "any" ? ["images", "videos"] : onlyVideo ? ["videos"] : ["images"],
       quality: 0.7,
+      // iOS opens a trimmer capped at the limit (video-only, since editing would also crop photos);
+      // elsewhere long clips are rejected below.
+      ...(onlyVideo && Platform.OS === "ios" ? { allowsEditing: true, videoMaxDuration: maxSeconds } : {}),
     });
     if (!result.canceled && result.assets[0]) {
-      setMedia(result.assets[0]);
+      const asset = result.assets[0];
+      if (videoTooLong(asset, maxSeconds)) return false;
+      if (choice === "any") setMediaType(asset.type === "video" ? "video" : "photo");
+      setMedia(asset);
       return true;
     }
     return false;
@@ -426,7 +516,7 @@ export default function App() {
   async function handleSubmitEvent(
     costCenterId: string | null,
     cityId?: string | null,
-    options: { kind?: ContentKind; parentEventId?: string; body?: string } = {}
+    options: { kind?: ContentKind; parentEventId?: string; body?: string; visibility?: Visibility } = {}
   ): Promise<boolean> {
     const kind = options.kind ?? "event";
     const hasParent = Boolean(options.parentEventId);
@@ -469,6 +559,7 @@ export default function App() {
         kind,
         parentEventId: options.parentEventId,
         body: kind === "story" ? options.body : undefined,
+        visibility: kind === "post" ? options.visibility : undefined,
       });
       resetDraft();
       await loadSessionData();
@@ -478,7 +569,9 @@ export default function App() {
           ? "Event created. It shows in the Events tab as Upcoming or Live based on its dates."
           : kind === "story"
             ? "Story published for review."
-            : "Post added for review."
+            : options.visibility === "private"
+              ? "Private post saved. Only you can see it."
+              : "Post added for review."
       );
       return true;
     } catch (error) {
@@ -487,6 +580,35 @@ export default function App() {
     } finally {
       setIsLoading(false);
     }
+  }
+
+  function handleDeleteAccountPress() {
+    popupAlert(
+      "Delete your account?",
+      "This permanently deletes your profile and your private posts. Posts you shared publicly stay with the organisation, shown as \"Former member\". This cannot be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete account",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              try {
+                setIsLoading(true);
+                await deleteAccount(token);
+                if (Platform.OS !== "web") await GoogleSignin.signOut().catch(() => undefined);
+                handleLogout();
+                popupAlert("Account deleted", "Your account and private data have been removed.");
+              } catch (error) {
+                popupAlert("Could not delete account", (error as Error).message || "Please try again.");
+              } finally {
+                setIsLoading(false);
+              }
+            })();
+          },
+        },
+      ]
+    );
   }
 
   function handleLogout() {
@@ -535,6 +657,15 @@ export default function App() {
   if (__DEV__ && Platform.OS === "web" && typeof window !== "undefined" && window.location.search.includes("preview=calendar")) {
     return <CalendarEventsPreview />;
   }
+  if (__DEV__ && Platform.OS === "web" && typeof window !== "undefined" && window.location.search.includes("preview=add-event")) {
+    return <AddEventPreview />;
+  }
+  if (__DEV__ && Platform.OS === "web" && typeof window !== "undefined" && window.location.search.includes("preview=stories")) {
+    return <StoriesPreview />;
+  }
+  if (__DEV__ && Platform.OS === "web" && typeof window !== "undefined" && window.location.search.includes("preview=story-detail")) {
+    return <StoryDetailPreview />;
+  }
 
   if (!token || !user) {
     return (
@@ -564,6 +695,7 @@ export default function App() {
       media={media}
       isLoading={isLoading}
       onLogout={handleLogout}
+      onDeleteAccount={handleDeleteAccountPress}
       onSelectMediaType={setMediaType}
       onChangeEventDate={setEventDate}
       onChangeEventTitle={setEventTitle}

@@ -22,7 +22,7 @@ export function MediaPreview({ uri, kind, badge, aspectRatio = 16 / 10, onPress 
       disabled={!onPress}
       style={[styles.frame, { aspectRatio, borderRadius: layout.radius.md, backgroundColor: c.surfaceContainer }]}
     >
-      <RemoteImage uri={uri} fallbackIcon={kind === "video" ? "video-outline" : "image-outline"} />
+      <RemoteImage uri={uri} fallbackIcon={kind === "video" ? "video-outline" : "image-outline"} isVideo={kind === "video"} />
       {badge ? (
         <View style={styles.badge}>
           {badge.icon ? <MaterialCommunityIcons name={badge.icon} size={13} color={badge.iconColor ?? "#fff"} /> : null}

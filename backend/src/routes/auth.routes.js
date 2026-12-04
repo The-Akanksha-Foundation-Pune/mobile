@@ -1,11 +1,13 @@
 const express = require("express");
+const { getJwtSecret } = require("../lib/jwtSecret");
 const jwt = require("jsonwebtoken");
 const { z } = require("zod");
 const { requireAuth } = require("../middleware/auth");
 const prisma = require("../lib/prisma");
+const { deleteAccount } = require("../lib/accountDeletion");
 const { verifyGoogleIdToken } = require("../services/googleAuth");
 const { findEmployeeCostCenter } = require("../services/employeeCostCenter");
-const { isBootstrapSuperAdmin, permissionsForRole } = require("../lib/permissions");
+const { isBootstrapSuperAdmin, permissionsForUser } = require("../lib/permissions");
 
 const router = express.Router();
 
@@ -69,7 +71,8 @@ function serializeUser(user) {
     costCenterName: user.costCenter?.name || "",
     costCenterPath: user.costCenter?.description || "",
     costCenterLocked: Boolean(user.costCenterLocked),
-    permissions: permissionsForRole(user.role),
+    canEditEvents: Boolean(user.canEditEvents),
+    permissions: permissionsForUser(user),
   };
 }
 
@@ -95,6 +98,12 @@ router.post("/google", async (req, res) => {
 
     const name = payload.name || userEmail.split("@")[0];
     const bootstrapSuperAdmin = isBootstrapSuperAdmin(userEmail);
+
+    // A person added in Access management has a placeholder Google id until they first sign in.
+    const invited = await prisma.user.findFirst({ where: { email: userEmail, googleSub: { startsWith: "pending:" } } });
+    if (invited) {
+      await prisma.user.update({ where: { id: invited.id }, data: { googleSub: payload.sub } });
+    }
 
     let user = await prisma.user.upsert({
       where: { googleSub: payload.sub },
@@ -123,7 +132,7 @@ router.post("/google", async (req, res) => {
         role: user.role,
         email: user.email,
       },
-      process.env.JWT_SECRET || "dev-secret",
+      getJwtSecret(),
       { expiresIn: "1d" }
     );
 
@@ -164,6 +173,18 @@ router.get("/me", requireAuth, async (req, res) => {
     include: profileInclude,
   });
   return res.json(serializeUser(await applyEmployeeCostCenter(user)));
+});
+
+// Play Store / privacy requirement: people can erase their own account from inside the app.
+router.delete("/me", requireAuth, async (req, res) => {
+  if (req.body?.confirm !== "DELETE") {
+    return res.status(400).json({ message: 'Send { "confirm": "DELETE" } to delete your account.' });
+  }
+  const result = await deleteAccount(req.user);
+  if (!result.ok) {
+    return res.status(409).json({ message: "You are the only super admin. Make someone else a super admin before deleting your account." });
+  }
+  return res.json({ ok: true });
 });
 
 router.patch("/me", requireAuth, async (req, res) => {

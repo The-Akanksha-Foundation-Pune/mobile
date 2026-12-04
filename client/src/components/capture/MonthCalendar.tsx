@@ -17,6 +17,10 @@ type Props = {
   /** Tapping any day selects it; days with events also call this. */
   onSelectDate: (date: string) => void;
   onPressEvents?: (date: string) => void;
+  /** "YYYY-MM-DD": days before this are faded and can't be picked. */
+  minDate?: string;
+  /** "YYYY-MM-DD": days after this are faded and can't be picked. */
+  maxDate?: string;
 };
 
 function pad(value: number) {
@@ -46,7 +50,7 @@ function buildWeeks(month: string) {
 }
 
 /** Full month grid with per-day event dots. */
-export function MonthCalendar({ month, selectedDate, markers, onMonthChange, onSelectDate, onPressEvents }: Props) {
+export function MonthCalendar({ month, selectedDate, markers, onMonthChange, onSelectDate, onPressEvents, minDate, maxDate }: Props) {
   const { c, type, layout, shadow } = useCaptureTheme();
   const [year, monthNum] = month.split("-").map(Number);
   const todayKey = toDateKey(new Date());
@@ -95,13 +99,16 @@ export function MonthCalendar({ month, selectedDate, markers, onMonthChange, onS
             const selected = cell.key === selectedDate;
             const isToday = cell.key === todayKey;
             const dots = markers[cell.key] ?? [];
+            // "YYYY-MM-DD" strings sort the same as the dates they name.
+            const disabled = Boolean((minDate && cell.key < minDate) || (maxDate && cell.key > maxDate));
             return (
               <Pressable
                 key={cell.key}
                 onPress={() => selectDay(cell.key, cell.inMonth)}
-                style={({ pressed }) => [styles.cell, pressed && { opacity: 0.6 }]}
+                disabled={disabled}
+                style={({ pressed }) => [styles.cell, pressed && { opacity: 0.6 }, disabled && { opacity: 0.3 }]}
                 accessibilityRole="button"
-                accessibilityState={{ selected }}
+                accessibilityState={{ selected, disabled }}
                 accessibilityLabel={`${cell.key}${dots.length ? `, ${dots.length} event${dots.length === 1 ? "" : "s"}` : ""}`}
               >
                 <View

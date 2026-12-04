@@ -30,6 +30,11 @@ enum ReviewStatus {
   approved
 }
 
+enum Visibility {
+  public
+  private
+}
+
 enum ContentKind {
   event
   post
@@ -45,6 +50,8 @@ model User {
   /// AFDW employees.employee_code; the stable link to the HR record (email can change).
   employeeCode  String?  @unique
   profileImage  String?
+  /// Extra grant from Access management: may edit event details regardless of role.
+  canEditEvents Boolean  @default(false)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
   cityId        String?
@@ -202,6 +209,8 @@ model Event {
   reviewedById       String?
   reviewedAt         DateTime?
   kind               ContentKind @default(event)
+  /// Private posts are shown only to the person who added them.
+  visibility         Visibility  @default(public)
   parentEventId      String?
   body               String?     @db.Text
   mediaType          MediaType
@@ -211,6 +220,13 @@ model Event {
   uploadedByName     String?
   /** Set when the event was imported from Google Calendar; stops the same event being imported twice. */
   googleEventId      String?     @unique
+  /// Details Google Calendar doesn't have; filled in from the edit form by people allowed to edit events.
+  beneficiaryCount   Int?
+  volunteerCount     Int?
+  partners           String?
+  donorName          String?
+  objectives         String?     @db.Text
+  notes              String?     @db.Text
   createdAt          DateTime    @default(now())
   updatedAt          DateTime    @updatedAt
   typeId             String?
@@ -234,5 +250,6 @@ model Event {
   @@index([approvedForGallery])
   @@index([reviewStatus])
   @@index([kind])
+  @@index([visibility])
   @@index([parentEventId])
 }

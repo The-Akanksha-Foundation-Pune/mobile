@@ -2,15 +2,27 @@ const prisma = require("./prisma");
 
 /**
  * Admin-editable limits. Stored in AppSetting; these are the defaults until an admin changes them.
- * - maxPostsPerUserPerEvent / maxStoriesPerUserPerEvent: how much one person may add to a single event.
+ * - maxPostsPerUserPerEvent: how many posts one person may add to a single event.
+ * - maxStoriesPerUserPerMonth: how many stories one person may publish per calendar month (India time).
+ *   Stories are their own section, optionally linked to an event, so they aren't counted per event.
  * - maxAiPolishPerDescription: how many times "Polish with AI" may run on one draft description (Gemini calls).
+ * - maxVideoPostsPerUserPerEvent: how many of a person's posts on one event may be videos (they also count as posts).
+ * - maxVideoDurationSeconds: longest video anyone may upload, for events, posts and stories.
  */
-const LIMIT_DEFAULTS = { maxPostsPerUserPerEvent: 5, maxStoriesPerUserPerEvent: 1, maxAiPolishPerDescription: 2 };
+const LIMIT_DEFAULTS = {
+  maxPostsPerUserPerEvent: 5,
+  maxStoriesPerUserPerMonth: 4,
+  maxAiPolishPerDescription: 2,
+  maxVideoPostsPerUserPerEvent: 2,
+  maxVideoDurationSeconds: 60,
+};
 
 const KEY_BY_FIELD = {
   posts: "maxPostsPerUserPerEvent",
-  stories: "maxStoriesPerUserPerEvent",
+  stories: "maxStoriesPerUserPerMonth",
   polish: "maxAiPolishPerDescription",
+  videos: "maxVideoPostsPerUserPerEvent",
+  videoSeconds: "maxVideoDurationSeconds",
 };
 
 async function getLimits() {
@@ -22,8 +34,10 @@ async function getLimits() {
   }
   return {
     posts: limits.maxPostsPerUserPerEvent,
-    stories: limits.maxStoriesPerUserPerEvent,
+    stories: limits.maxStoriesPerUserPerMonth,
     polish: limits.maxAiPolishPerDescription,
+    videos: limits.maxVideoPostsPerUserPerEvent,
+    videoSeconds: limits.maxVideoDurationSeconds,
   };
 }
 

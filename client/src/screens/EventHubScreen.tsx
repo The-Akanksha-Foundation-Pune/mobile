@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Badge, HeroMedia, ListLoader, PillTabs, PostMasonryGrid, StoryCard, type MasonryPost, popupAlert } from "../components/capture";
+import { Badge, HeroMedia, ListLoader, PillTabs, PostMasonryGrid, StoryCard, VideoPlayer, type MasonryPost, popupAlert } from "../components/capture";
 import { fetchEventDetail } from "../services/api";
 import type { ContentKind, EventDetail, EventItem } from "../types/app";
+import { formatDuration } from "../utils/formatDuration";
 import { useCaptureTheme, useContentWidth, type CaptureColors } from "../theme/useCaptureTheme";
 import { authorName, eventStatusPresentation, formatEventDate } from "../utils/eventPresenters";
 
@@ -20,6 +21,8 @@ type Props = {
   onOpenPost?: (post: EventItem) => void;
   onOpenStory?: (story: EventItem) => void;
   onContribute?: (kind: Exclude<ContentKind, "event">, parent: EventItem) => void;
+  /** Shown only to people allowed to edit event details. */
+  onEdit?: (event: EventItem) => void;
 };
 
 function roleLabel(role?: string) {
@@ -32,7 +35,7 @@ function nounFor(tab: HubTab, count: number) {
 }
 
 /** Event page: photo, details, then the approved posts (gallery) and stories (cards). Same for every role. */
-export function EventHubScreen({ token, eventId, initial = null, refreshKey = 0, onOpenPost, onOpenStory, onContribute }: Props) {
+export function EventHubScreen({ token, eventId, initial = null, refreshKey = 0, onOpenPost, onOpenStory, onContribute, onEdit }: Props) {
   const { c, type } = useCaptureTheme();
   const { isTablet } = useContentWidth();
   const styles = useMemo(() => getStyles(c), [c]);
@@ -76,16 +79,38 @@ export function EventHubScreen({ token, eventId, initial = null, refreshKey = 0,
 
   const status = eventStatusPresentation(event.eventStatus);
   const notLive = event.eventStatus !== "ongoing";
+  const ended = event.eventStatus === "complete";
+  // Posts only while the event is live; a story about it can be written during or after it.
+  const canAddHere = tab === "posts" ? !notLive : !notLive || ended;
   const addKind: Exclude<ContentKind, "event"> = tab === "posts" ? "post" : "story";
   const remainingForTab = remaining ? (tab === "posts" ? remaining.posts : remaining.stories) : null;
   const limitForTab = detail?.limits ? (tab === "posts" ? detail.limits.posts : detail.limits.stories) : null;
   const hasBudget = remainingForTab !== null && remainingForTab !== undefined && limitForTab !== null;
   const budgetUsedUp = hasBudget && (remainingForTab as number) <= 0;
 
+  const videosLeft = remaining?.videos;
+  const budgetLine = (() => {
+    if (!hasBudget) return null;
+    const left = remainingForTab as number;
+    const main = `${left} ${nounFor(tab, left)} left${tab === "stories" ? " this month" : ""}`;
+    if (tab !== "posts" || videosLeft === null || videosLeft === undefined) return main;
+    const videoLimit = detail?.limits?.videoSeconds;
+    const videoPart =
+      videosLeft <= 0
+        ? "photos only"
+        : `up to ${videosLeft} as ${videosLeft === 1 ? "a video" : "videos"}${videoLimit ? ` (max ${formatDuration(videoLimit)})` : ""}`;
+    return left > 0 ? `${main}, ${videoPart}` : main;
+  })();
+
   function handleAdd() {
     if (!onContribute || !event) return;
     if (budgetUsedUp) {
-      popupAlert("Limit reached", `You've used your ${limitForTab} ${nounFor(tab, limitForTab as number)} for this event.`);
+      popupAlert(
+        "Limit reached",
+        tab === "stories"
+          ? `You've used your ${limitForTab} ${nounFor(tab, limitForTab as number)} for this month.`
+          : `You've used your ${limitForTab} ${nounFor(tab, limitForTab as number)} for this event.`
+      );
       return;
     }
     onContribute(addKind, event);
@@ -95,13 +120,31 @@ export function EventHubScreen({ token, eventId, initial = null, refreshKey = 0,
     <SafeAreaView style={styles.safe} edges={[]}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.section}>
-          <HeroMedia uri={event.mediaUrl} height={210} radius={16} badge={{ icon: "calendar-month", label: "Event" }}>
-            <View style={styles.photoFoot}>
-              <Badge label={status.label} tone={status.tone} pill />
-            </View>
-          </HeroMedia>
+          {event.mediaType === "video" && event.mediaUrl ? (
+            <>
+              <VideoPlayer uri={event.mediaUrl} style={{ aspectRatio: 16 / 9, borderRadius: 16 }} />
+              <View style={styles.tabRow}>
+                <Badge label={status.label} tone={status.tone} pill />
+              </View>
+            </>
+          ) : (
+            <HeroMedia uri={event.mediaUrl} height={event.mediaUrl ? 210 : 110} radius={16} badge={{ icon: "calendar-month", label: "Event" }}>
+              <View style={styles.photoFoot}>
+                <Badge label={status.label} tone={status.tone} pill />
+              </View>
+            </HeroMedia>
+          )}
 
           <Text style={[type.headlineLg, { color: c.onSurface }]}>{event.title || "Untitled event"}</Text>
+          {event.donorName || event.partners || event.beneficiaryCount != null || event.volunteerCount != null || event.objectives ? (
+            <View style={styles.extra}>
+              {event.donorName ? <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>Donor: {event.donorName}</Text> : null}
+              {event.partners ? <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>Partners: {event.partners}</Text> : null}
+              {event.beneficiaryCount != null ? <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>Students reached: {event.beneficiaryCount}</Text> : null}
+              {event.volunteerCount != null ? <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>Volunteers: {event.volunteerCount}</Text> : null}
+              {event.objectives ? <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>Objectives: {event.objectives}</Text> : null}
+            </View>
+          ) : null}
 
           <View style={styles.facts}>
             {[
@@ -145,12 +188,12 @@ export function EventHubScreen({ token, eventId, initial = null, refreshKey = 0,
             <Text style={[type.bodySm, styles.grow, { color: c.onSurfaceVariant }]}>
               {event.eventStatus === "upcoming"
                 ? `Posts and stories open on ${formatEventDate(event.eventDate)}.`
-                : "This event has ended, so posts and stories are closed."}
+                : "This event has ended, so posts are closed. You can still write a story about it."}
             </Text>
           </View>
         ) : null}
 
-        {(posts.length > 0 || stories.length > 0 || !notLive) ? (
+        {(posts.length > 0 || stories.length > 0 || !notLive || ended) ? (
           <View style={[styles.section, styles.tabRow]}>
             <View style={styles.grow}>
               <PillTabs
@@ -164,7 +207,7 @@ export function EventHubScreen({ token, eventId, initial = null, refreshKey = 0,
                 size="md"
               />
             </View>
-            {onContribute && !notLive ? (
+            {onContribute && canAddHere ? (
               <Pressable
                 onPress={handleAdd}
                 accessibilityRole="button"
@@ -174,6 +217,12 @@ export function EventHubScreen({ token, eventId, initial = null, refreshKey = 0,
                 <MaterialCommunityIcons name={addKind === "post" ? "image-plus" : "book-plus-outline"} size={20} color={budgetUsedUp ? c.onSurfaceVariant : c.onPrimary} />
               </Pressable>
             ) : null}
+          </View>
+        ) : null}
+
+        {onContribute && canAddHere && budgetLine ? (
+          <View style={styles.section}>
+            <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>For you: {budgetLine}{tab === "posts" ? " on this event" : ""}.</Text>
           </View>
         ) : null}
 
@@ -209,7 +258,7 @@ export function EventHubScreen({ token, eventId, initial = null, refreshKey = 0,
                 <ListLoader message="Loading stories..." />
               ) : (
                 <Text style={[type.bodySm, styles.hint, { color: c.onSurfaceVariant }]}>
-                  {notLive ? "No stories were shared for this event." : "No stories yet. Tap + to capture the first one."}
+                  {event.eventStatus === "upcoming" ? "No stories yet." : "No stories yet. Tap + to write one about this event."}
                 </Text>
               )
             ) : (
@@ -219,6 +268,7 @@ export function EventHubScreen({ token, eventId, initial = null, refreshKey = 0,
                   title={story.title || "Untitled story"}
                   excerpt={story.caption}
                   imageUri={story.mediaUrl}
+                  isVideo={story.mediaType === "video"}
                   authorName={authorName(story)}
                   authorRole={roleLabel(story.uploadedByRole)}
                   onPress={onOpenStory ? () => onOpenStory(story) : undefined}
@@ -237,6 +287,8 @@ function getStyles(c: CaptureColors) {
     safe: { flex: 1, backgroundColor: c.surface },
     content: { paddingTop: 12, paddingBottom: 32, gap: 16 },
     section: { paddingHorizontal: 16, gap: 12 },
+    editRow: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" },
+    extra: { gap: 2 },
     grow: { flex: 1 },
     photoFoot: { flexDirection: "row", justifyContent: "flex-end" },
     facts: { gap: 6 },

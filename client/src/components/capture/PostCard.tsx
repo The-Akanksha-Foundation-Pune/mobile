@@ -79,7 +79,7 @@ export function PostCard({
 
       {media?.kind === "video" ? (
         <View style={[styles.media, { backgroundColor: DARK, borderRadius: layout.radius.md }]}>
-          <RemoteImage uri={media.uri} style={[StyleSheet.absoluteFill, styles.videoImage]} fallbackIcon={null} />
+          <RemoteImage uri={media.uri} style={[StyleSheet.absoluteFill, styles.videoImage]} fallbackIcon={null} isVideo />
           <Pressable
             onPress={onPlay}
             disabled={!onPlay}

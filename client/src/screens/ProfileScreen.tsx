@@ -30,7 +30,12 @@ type ProfileScreenProps = {
   onOpenAdmin: () => void;
   canManageAccess?: boolean;
   onOpenAccess?: () => void;
+  /** My activity (and the review queue for reviewers) lives here since Stories took its bottom-bar slot. */
+  onOpenActivity?: () => void;
+  /** Private posts live in their own area. */
+  onOpenPrivate?: () => void;
   onLogout: () => void;
+  onDeleteAccount?: () => void;
   calendar?: ProfileCalendarProps;
 };
 
@@ -45,7 +50,7 @@ function initialsOf(name: string) {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-export function ProfileScreen({ user, events, isAdmin, onOpenAdmin, canManageAccess = false, onOpenAccess, onLogout, calendar }: ProfileScreenProps) {
+export function ProfileScreen({ user, events, isAdmin, onOpenAdmin, canManageAccess = false, onOpenAccess, onOpenActivity, onOpenPrivate, onLogout, onDeleteAccount, calendar }: ProfileScreenProps) {
   const { c, type, layout, shadow } = useCaptureTheme();
   const styles = useMemo(() => getStyles(c), [c]);
   const stats = useMemo(() => {
@@ -94,6 +99,13 @@ export function ProfileScreen({ user, events, isAdmin, onOpenAdmin, canManageAcc
           <StatTile icon="image-multiple" value={stats.post} label="Posts" color={c.tertiary} bg={c.tertiaryFixed} />
           <StatTile icon="book-open-page-variant" value={stats.story} label="Stories" color={c.secondary} bg={c.secondaryFixed} />
         </View>
+
+        {onOpenActivity ? (
+          <View style={card}>
+            <Row icon="history" label="My activity" value="Your events, posts and stories" onPress={onOpenActivity} last={!onOpenPrivate} />
+            {onOpenPrivate ? <Row icon="lock-outline" label="Private posts" value="Posts only you can see" onPress={onOpenPrivate} last /> : null}
+          </View>
+        ) : null}
 
         <Section title="Details">
           <View style={card}>
@@ -145,6 +157,9 @@ export function ProfileScreen({ user, events, isAdmin, onOpenAdmin, canManageAcc
         </Section>
 
         <CaptureButton label="Log out" icon="logout" variant="secondary" iconColor={c.statusDanger} onPress={onLogout} />
+        {onDeleteAccount ? (
+          <CaptureButton label="Delete my account" icon="delete-outline" variant="secondary" iconColor={c.statusDanger} onPress={onDeleteAccount} />
+        ) : null}
         <Text style={[type.bodySm, styles.center, { color: c.onSurfaceVariant }]}>CaptureAkanksha • v{version}</Text>
       </ScrollView>
     </View>

@@ -13,13 +13,13 @@ import type { City, EventItem } from "../types/app";
 import { useCaptureTheme, type CaptureColors } from "../theme/useCaptureTheme";
 import { contentKindOf } from "../utils/eventPresenters";
 
-type ContentType = "all" | "event" | "post" | "story";
+/** Stories have their own tab and page, so the feed shows events and posts only. */
+type ContentType = "all" | "event" | "post";
 
 const TYPE_TABS: { id: ContentType; label: string }[] = [
   { id: "all", label: "All" },
   { id: "event", label: "Events" },
   { id: "post", label: "Posts" },
-  { id: "story", label: "Stories" },
 ];
 
 const SEARCH_HINTS = [
@@ -30,7 +30,7 @@ const SEARCH_HINTS = [
   "Search by tag",
 ];
 
-function contentTypeOf(event: EventItem): Exclude<ContentType, "all"> {
+function contentTypeOf(event: EventItem) {
   return contentKindOf(event);
 }
 
@@ -41,8 +41,9 @@ type Props = {
   onOpenEvent?: (event: EventItem) => void;
 };
 
-/** Feed: every event, post and story, searchable with city and "mine" filters. */
-export function FeedScreen({ events, userId, cities, onOpenEvent }: Props) {
+/** Feed: every event and post, searchable with city and "mine" filters. Stories live in their own tab. */
+export function FeedScreen({ events: allItems, userId, cities, onOpenEvent }: Props) {
+  const events = useMemo(() => allItems.filter((event) => contentTypeOf(event) !== "story"), [allItems]);
   const { c } = useCaptureTheme();
   const styles = useMemo(() => getStyles(c), [c]);
   const [query, setQuery] = useState("");
@@ -56,9 +57,11 @@ export function FeedScreen({ events, userId, cities, onOpenEvent }: Props) {
       all: events.length,
       event: 0,
       post: 0,
-      story: 0,
     };
-    for (const event of events) base[contentTypeOf(event)] += 1;
+    for (const event of events) {
+      const kind = contentTypeOf(event);
+      if (kind !== "story") base[kind] += 1;
+    }
     return base;
   }, [events]);
 

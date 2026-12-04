@@ -1,7 +1,8 @@
 import { ComponentProps, useEffect, useState } from "react";
-import { Image, ImageStyle, StyleProp, StyleSheet, View } from "react-native";
+import { Image, ImageStyle, StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useCaptureTheme } from "../../theme/useCaptureTheme";
+import { canShowVideoFrame, VideoFrame } from "./VideoFrame";
 
 type IconName = ComponentProps<typeof MaterialCommunityIcons>["name"];
 
@@ -13,6 +14,8 @@ type Props = {
   /** Shown when there is no image or it fails to load; null shows only the background. */
   fallbackIcon?: IconName | null;
   fallbackIconSize?: number;
+  /** The uri is a video: show its first frame instead of loading it as an image. */
+  isVideo?: boolean;
 };
 
 /**
@@ -25,6 +28,7 @@ export function RemoteImage({
   resizeMode = "cover",
   fallbackIcon = "image-outline",
   fallbackIconSize = 28,
+  isVideo = false,
 }: Props) {
   const { c } = useCaptureTheme();
   const [failed, setFailed] = useState(false);
@@ -32,7 +36,11 @@ export function RemoteImage({
   // A new uri gets a fresh attempt (e.g. after a re-upload or a list refresh).
   useEffect(() => setFailed(false), [uri]);
 
-  if (uri && !failed) {
+  if (uri && !failed && isVideo && canShowVideoFrame) {
+    return <VideoFrame uri={uri} style={style as StyleProp<ViewStyle>} contentFit={resizeMode === "contain" ? "contain" : "cover"} onError={() => setFailed(true)} />;
+  }
+  // A video uri can't load as an image, so builds without the video player go straight to the fallback.
+  if (uri && !failed && !isVideo) {
     return <Image resizeMethod="resize" source={{ uri }} style={style} resizeMode={resizeMode} onError={() => setFailed(true)} />;
   }
   return (

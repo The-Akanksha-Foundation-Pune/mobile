@@ -9,6 +9,8 @@ type Props = {
   title: string;
   excerpt?: string;
   imageUri?: string;
+  /** imageUri is a video: show its first frame. */
+  isVideo?: boolean;
   authorName: string;
   authorRole?: string;
   actionLabel?: string;
@@ -18,13 +20,13 @@ type Props = {
 };
 
 /** Directory card for a story: banner with the title, a quoted excerpt and the author. */
-export function StoryCard({ title, excerpt, imageUri, authorName, authorRole, actionLabel = "Read Story", onPress, statusLabel, statusTone = "warning" }: Props) {
+export function StoryCard({ title, excerpt, imageUri, isVideo, authorName, authorRole, actionLabel = "Read Story", onPress, statusLabel, statusTone = "warning" }: Props) {
   const { c, type, layout, shadow } = useCaptureTheme();
   const quoted = excerpt ? (excerpt.startsWith("“") || excerpt.startsWith('"') ? excerpt : `“${excerpt}”`) : "";
 
   return (
     <Pressable onPress={onPress} disabled={!onPress} style={[styles.card, shadow.level1, { backgroundColor: c.surfaceCard, borderRadius: layout.radius.md }]}>
-      <HeroMedia uri={imageUri} badge={{ icon: "book-open-page-variant", label: "Deep Story", iconColor: c.brandSun }}>
+      <HeroMedia uri={imageUri} isVideo={isVideo} badge={{ icon: "book-open-page-variant", label: "Deep Story", iconColor: c.brandSun }}>
         <Text style={[type.headlineSm, styles.heroTitle]} numberOfLines={2}>
           {title}
         </Text>

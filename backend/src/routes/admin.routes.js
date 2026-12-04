@@ -18,6 +18,8 @@ const eventModerationSchema = z.object({
   typeId: z.string().min(1).optional(),
 });
 
+const { findDuplicateEvent, duplicateMessage } = require("../lib/duplicateEvents");
+
 const REVIEW_STATUSES = ["pending", "approved"];
 
 const reviewSchema = z.object({
@@ -77,6 +79,7 @@ function serializeEvent(item, req) {
     reviewStatus: item.reviewStatus,
     reviewedAt: item.reviewedAt ? item.reviewedAt.toISOString() : null,
     kind: item.kind || "event",
+    visibility: item.visibility || "public",
     parentEventId: item.parentEventId || null,
     parentTitle: item.parentEvent?.title || null,
     body: item.body || null,
@@ -86,7 +89,9 @@ function serializeEvent(item, req) {
 router.use(requireAuth, requirePermission("approve_post"));
 
 router.get("/events", async (req, res) => {
+  // Private posts stay with their author, reviewers included.
   const events = await prisma.event.findMany({
+    where: { visibility: "public" },
     include: eventInclude,
     orderBy: { createdAt: "desc" },
   });
@@ -100,8 +105,21 @@ router.patch("/events/:id", async (req, res) => {
   }
 
   const existing = await prisma.event.findUnique({ where: { id: req.params.id } });
-  if (!existing) {
+  if (!existing || (existing.visibility === "private" && existing.uploadedById !== req.user.id)) {
     return res.status(404).json({ message: "Event not found." });
+  }
+
+  // Same rules as editing from the event page: no clash with another event, no end before start.
+  if (existing.kind === "event" && (parsed.data.title !== undefined || parsed.data.eventDate)) {
+    const startDay = parsed.data.eventDate || existing.eventDate.toISOString().slice(0, 10);
+    const endDay = existing.endDate ? existing.endDate.toISOString().slice(0, 10) : null;
+    if (endDay && endDay < startDay) {
+      return res.status(400).json({ message: "The end date can't be before the start date." });
+    }
+    const duplicate = await findDuplicateEvent({ title: parsed.data.title ?? existing.title, start: startDay, end: endDay, excludeId: existing.id });
+    if (duplicate) {
+      return res.status(409).json({ message: duplicateMessage(duplicate), code: "duplicate_event", eventId: duplicate.id });
+    }
   }
 
   if (parsed.data.costCenterId) {
@@ -160,7 +178,7 @@ router.patch("/events/:id/review", async (req, res) => {
     return res.status(400).json({ message: "Invalid review payload." });
   }
   const existing = await prisma.event.findUnique({ where: { id: req.params.id } });
-  if (!existing) {
+  if (!existing || (existing.visibility === "private" && existing.uploadedById !== req.user.id)) {
     return res.status(404).json({ message: "Event not found." });
   }
   const updated = await prisma.event.update({
@@ -177,7 +195,7 @@ router.post("/events/bulk-review", async (req, res) => {
     return res.status(400).json({ message: "Invalid bulk review payload." });
   }
   const result = await prisma.event.updateMany({
-    where: { id: { in: parsed.data.eventIds } },
+    where: { id: { in: parsed.data.eventIds }, visibility: "public" },
     data: reviewData({ status: parsed.data.status }, req.user.id),
   });
   return res.json({ updated: result.count });
@@ -197,6 +215,11 @@ router.post("/events/:id/notify-donors", async (req, res) => {
 
   if (!event.costCenterId || !event.costCenter) {
     return res.status(400).json({ message: "Event has no cost center. Cannot notify donors." });
+  }
+
+  const alreadySent = await prisma.donorNotification.count({ where: { eventId: event.id } });
+  if (alreadySent > 0) {
+    return res.status(409).json({ message: "Donors have already been notified about this event." });
   }
 
   const donors = event.costCenter.donors;
