@@ -86,10 +86,15 @@ function timeLabel(event: GoogleCalendarEvent): string {
 
 function describeImport(result: CalendarImportResult): { title: string; message: string } {
   const already = result.skipped.filter((item) => item.reason === "already_imported").length;
-  const missing = result.skipped.length - already;
+  const existing = result.skipped.filter((item) => item.reason === "already_exists");
+  const missing = result.skipped.length - already - existing.length;
   const parts: string[] = [];
   if (result.importedCount > 0) parts.push(`${result.importedCount} ${result.importedCount === 1 ? "event" : "events"} added to the app.`);
   if (already > 0) parts.push(`${already} ${already === 1 ? "was" : "were"} already imported.`);
+  if (existing.length > 0) {
+    const names = existing.map((item) => item.title).filter(Boolean).slice(0, 3).join(", ");
+    parts.push(`${existing.length} already ${existing.length === 1 ? "exists" : "exist"} in the app with the same title on those dates${names ? ` (${names})` : ""}.`);
+  }
   if (missing > 0) parts.push(`${missing} could not be read from Google Calendar.`);
   return {
     title: result.importedCount > 0 ? "Events imported" : "Nothing imported",
@@ -352,14 +357,14 @@ function EventRow({ event, card, selected, onSelect }: EventRowProps) {
   const imported = Boolean(event.importedEventId);
   const canOpen = Boolean(event.htmlLink);
   const accent = imported ? c.statusSuccess : event.allDay ? c.secondary : c.primary;
+  // Already-imported rows can't be selected, so they are a plain view rather than a disabled Pressable.
+  const Frame = (imported ? PlainFrame : SelectableFrame) as React.ComponentType<FrameProps>;
   return (
-    <Pressable
-      onPress={imported ? undefined : () => onSelect(!selected)}
-      disabled={imported}
-      accessibilityRole={imported ? undefined : "checkbox"}
-      accessibilityState={imported ? undefined : { checked: selected }}
-      accessibilityLabel={`${event.title}, ${timeLabel(event)}${imported ? ", already imported" : ""}`}
-      style={({ pressed }) => [card, rowStyles.row, selected && { borderWidth: 1.5, borderColor: c.primary }, pressed && !imported && { backgroundColor: c.surfaceContainerLow }]}
+    <Frame
+      card={card}
+      selected={selected}
+      onSelect={() => onSelect(!selected)}
+      label={`${event.title}, ${timeLabel(event)}${imported ? ", already imported" : ""}`}
     >
       <View style={[rowStyles.accent, { backgroundColor: accent }]} />
       <View style={rowStyles.check}>
@@ -372,7 +377,7 @@ function EventRow({ event, card, selected, onSelect }: EventRowProps) {
       <View style={rowStyles.body}>
         <View style={rowStyles.topLine}>
           <Text style={[type.labelMd, { color: event.allDay ? c.secondary : c.primary }]}>{timeLabel(event)}</Text>
-          {imported ? <Badge label="Imported" tone="success" pill /> : event.status === "tentative" ? <Badge label="Tentative" tone="warning" pill /> : null}
+          {imported ? <Badge label={event.alreadyInApp ? "In app" : "Imported"} tone="success" pill /> : event.status === "tentative" ? <Badge label="Tentative" tone="warning" pill /> : null}
         </View>
         <Text style={[type.headlineSm, { color: c.onSurface }]} numberOfLines={2}>
           {event.title}
@@ -404,6 +409,31 @@ function EventRow({ event, card, selected, onSelect }: EventRowProps) {
           <MaterialCommunityIcons name="open-in-new" size={18} color={c.outline} />
         </Pressable>
       ) : null}
+    </Frame>
+  );
+}
+
+type FrameProps = { card: object[]; selected: boolean; onSelect: () => void; label: string; children: React.ReactNode };
+
+function PlainFrame({ card, label, children }: FrameProps) {
+  return (
+    <View accessible accessibilityLabel={label} style={[card, rowStyles.row]}>
+      {children}
+    </View>
+  );
+}
+
+function SelectableFrame({ card, selected, onSelect, label, children }: FrameProps) {
+  const { c } = useCaptureTheme();
+  return (
+    <Pressable
+      onPress={onSelect}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: selected }}
+      accessibilityLabel={label}
+      style={({ pressed }) => [card, rowStyles.row, selected && { borderWidth: 1.5, borderColor: c.primary }, pressed && { backgroundColor: c.surfaceContainerLow }]}
+    >
+      {children}
     </Pressable>
   );
 }

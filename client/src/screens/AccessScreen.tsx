@@ -8,10 +8,10 @@ import type { User, UserRole } from "../types/app";
 import { useCaptureTheme, type CaptureColors } from "../theme/useCaptureTheme";
 import { ROLE_OPTIONS, roleLabel, roleTone } from "../utils/permissions";
 
-type Props = { token: string; currentUser: User };
+type Props = { token: string; currentUser: User; /** Bump to reload the list. */ refreshKey?: number };
 
 /** Super Admin page: find a person and give or remove access by changing their role. */
-export function AccessScreen({ token, currentUser }: Props) {
+export function AccessScreen({ token, currentUser, refreshKey = 0 }: Props) {
   const { c, type, shadow, layout } = useCaptureTheme();
   const styles = useMemo(() => getStyles(c), [c]);
   const [users, setUsers] = useState<AccessUser[]>([]);
@@ -38,7 +38,7 @@ export function AccessScreen({ token, currentUser }: Props) {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshKey]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -83,6 +83,17 @@ export function AccessScreen({ token, currentUser }: Props) {
     } finally {
       setSaving(false);
     }
+  }
+
+  function confirmAdd() {
+    if (newRole !== "super_admin") {
+      void handleAdd();
+      return;
+    }
+    popupAlert("Add a Super Admin?", `${newEmail.trim()} will get full access, including giving and removing access for everyone.`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Add", style: "destructive", onPress: () => void handleAdd() },
+    ]);
   }
 
   async function handleAdd() {
@@ -207,7 +218,7 @@ export function AccessScreen({ token, currentUser }: Props) {
               onPress={() => setNewCanEdit((v) => !v)}
             />
           ) : null}
-          <CaptureButton label={saving ? "Adding..." : "Add person"} icon="account-plus" onPress={() => void handleAdd()} loading={saving} disabled={!newEmail.trim()} />
+          <CaptureButton label={saving ? "Adding..." : "Add person"} icon="account-plus" onPress={confirmAdd} loading={saving} disabled={!newEmail.trim()} />
         </View>
       </BottomSheet>
     </SafeAreaView>

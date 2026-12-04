@@ -23,6 +23,7 @@ import type {
   User,
   UserRole,
   EventUpdate,
+  Visibility,
 } from "../types/app";
 
 type AuthResponse = {
@@ -85,7 +86,20 @@ export function apiFetch(url: string, init?: RequestInit): Promise<Response> {
   if (isNgrokApiBase(url)) {
     headers.set("ngrok-skip-browser-warning", "69420");
   }
-  return fetch(url, { ...init, headers });
+  return fetch(url, { ...init, headers }).then((response) => {
+    // A rejected token anywhere means the session is over; the app signs the person out once.
+    if (response.status === 401 && headers.has("Authorization") && !url.includes("/api/auth/google")) {
+      unauthorizedHandler?.();
+    }
+    return response;
+  });
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+
+/** The app registers what happens when the server rejects the session token. */
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
 }
 
 function isNonJsonResponseError(message: string): boolean {
@@ -297,6 +311,38 @@ export async function fetchEventBootstrap(token: string): Promise<{
   };
 }
 
+export async function setPostVisibility(token: string, postId: string, visibility: Visibility): Promise<EventItem> {
+  const baseUrl = getApiBaseUrl();
+  const response = await apiFetch(`${baseUrl}/api/events/${postId}/visibility`, {
+    method: "PATCH",
+    headers: authHeaders(token, true),
+    body: JSON.stringify({ visibility }),
+  });
+  return parseJson<EventItem>(response, "Failed to change visibility.");
+}
+
+/** Sets or replaces an event's photo. */
+export async function updateEventPhoto(token: string, eventId: string, photo: NonNullable<SelectedMedia>): Promise<EventItem> {
+  const baseUrl = getApiBaseUrl();
+  const formData = new FormData();
+  const file = (photo as { file?: File }).file;
+  if (typeof window !== "undefined" && file instanceof File) {
+    formData.append("media", file, file.name);
+  } else {
+    formData.append("media", {
+      uri: photo.uri,
+      name: photo.fileName || `event-${Date.now()}.jpg`,
+      type: photo.mimeType || "image/jpeg",
+    } as unknown as Blob);
+  }
+  const response = await apiFetch(`${baseUrl}/api/events/${eventId}/media`, {
+    method: "PUT",
+    headers: authHeaders(token),
+    body: formData,
+  });
+  return parseJson<EventItem>(response, "Failed to upload the photo.");
+}
+
 export async function fetchEventTypes(token: string): Promise<EventType[]> {
   const baseUrl = getApiBaseUrl();
   const response = await apiFetch(`${baseUrl}/api/types`, { headers: authHeaders(token) });
@@ -328,6 +374,8 @@ export async function fetchEvents(args: {
   status?: EventStatus;
   gallery?: boolean;
   date?: string;
+  /** "private" returns only the signed-in user's private posts. */
+  visibility?: Visibility;
 }): Promise<EventItem[]> {
   const baseUrl = getApiBaseUrl();
   const params = new URLSearchParams();
@@ -338,6 +386,7 @@ export async function fetchEvents(args: {
   if (args.status) params.set("status", args.status);
   if (args.gallery) params.set("gallery", "true");
   if (args.date) params.set("date", args.date);
+  if (args.visibility) params.set("visibility", args.visibility);
 
   const response = await apiFetch(`${baseUrl}/api/events?${params.toString()}`, {
     headers: authHeaders(args.token),
@@ -510,9 +559,10 @@ export async function uploadEvent(args: {
   kind?: ContentKind;
   parentEventId?: string;
   body?: string;
+  visibility?: Visibility;
 }): Promise<void> {
   const baseUrl = getApiBaseUrl();
-  const { token, title, caption, typeId, eventDate, endDate, mediaType, media, costCenterId, cityId, location, kind, parentEventId, body } = args;
+  const { token, title, caption, typeId, eventDate, endDate, mediaType, media, costCenterId, cityId, location, kind, parentEventId, body, visibility } = args;
   if (!media) {
     throw new Error("Media is required.");
   }
@@ -525,6 +575,7 @@ export async function uploadEvent(args: {
   if (endDate) formData.append("endDate", endDate);
   formData.append("mediaType", mediaType);
   if (kind) formData.append("kind", kind);
+  if (visibility) formData.append("visibility", visibility);
   if (parentEventId) formData.append("parentEventId", parentEventId);
   if (body?.trim()) formData.append("body", body.trim());
   if (costCenterId) formData.append("costCenterId", costCenterId);

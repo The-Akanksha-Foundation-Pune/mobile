@@ -1,4 +1,4 @@
-import { ComponentProps, useEffect, useMemo, useState } from "react";
+import { ComponentProps, useEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, KeyboardAvoidingView, Platform, StyleSheet, Text, View, useColorScheme } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -15,6 +15,7 @@ import type {
   MediaMode,
   SelectedMedia,
   User,
+  Visibility,
 } from "../types/app";
 import { darkPalette, palette } from "../theme/theme";
 import { captureLight } from "../theme/capture";
@@ -30,6 +31,7 @@ import { EventHubScreen } from "./EventHubScreen";
 import { EditEventScreen } from "./EditEventScreen";
 import { EditEventsScreen } from "./EditEventsScreen";
 import { PostDetailScreen } from "./PostDetailScreen";
+import { PrivatePostsScreen } from "./PrivatePostsScreen";
 import { StoryDetailScreen } from "./StoryDetailScreen";
 import { AdminScreen } from "./AdminScreen";
 import { FeedScreen } from "./FeedScreen";
@@ -68,7 +70,7 @@ type HomeScreenProps = {
   onSaveEvent: (
     costCenterId: string | null,
     cityId?: string | null,
-    options?: { kind?: ContentKind; parentEventId?: string; body?: string }
+    options?: { kind?: ContentKind; parentEventId?: string; body?: string; visibility?: Visibility }
   ) => Promise<boolean>;
   body: string;
   onChangeBody: (next: string) => void;
@@ -81,7 +83,7 @@ type HomeScreenProps = {
 type DetailRef = { kind: ContentKind; id: string };
 type AddTarget = { kind: ContentKind; parentEvent: EventItem | null };
 
-type OverlayScreen = "add" | "admin" | "profile" | "activity" | "events" | "stories" | "notifications" | "access" | "calendar" | "editEvents" | null;
+type OverlayScreen = "add" | "admin" | "profile" | "activity" | "events" | "stories" | "notifications" | "access" | "calendar" | "editEvents" | "private" | null;
 
 export function HomeScreen(props: HomeScreenProps) {
   const {
@@ -132,8 +134,11 @@ export function HomeScreen(props: HomeScreenProps) {
   const detail = detailStack[detailStack.length - 1] ?? null;
   const [overlay, setOverlay] = useState<OverlayScreen>(null);
   const [editingEvent, setEditingEvent] = useState<EventItem | null>(null);
+  const editListBackRef = useRef<(() => boolean) | null>(null);
   /** Bumped after an edit so the open event page reloads. */
   const [hubRefresh, setHubRefresh] = useState(0);
+  /** Private posts aren't in the general events list, so the one being opened is kept here. */
+  const [openedPrivate, setOpenedPrivate] = useState<EventItem | null>(null);
   const [activityView, setActivityView] = useState<"mine" | "review">("mine");
   const [reviewEventId, setReviewEventId] = useState<string | null>(null);
   /** Where the back arrow on the notifications page returns to. */
@@ -267,6 +272,7 @@ export function HomeScreen(props: HomeScreenProps) {
         setEditingEvent(null);
         return true;
       }
+      if (overlay === "editEvents" && editListBackRef.current?.()) return true;
       if (detailStack.length > 0) {
         closeDetail();
         return true;
@@ -280,7 +286,7 @@ export function HomeScreen(props: HomeScreenProps) {
         else setActivityView("mine");
         return true;
       }
-      if (overlay === "access" || overlay === "calendar") {
+      if (overlay === "access" || overlay === "calendar" || overlay === "private") {
         setOverlay("profile");
         return true;
       }
@@ -490,11 +496,12 @@ export function HomeScreen(props: HomeScreenProps) {
         onCaptureMedia={onCaptureMedia}
         onPickMedia={onPickMedia}
         events={addTarget.kind === "story" ? storyEventChoices : eventChoices}
-        onSaveEvent={async (parent) => {
+        onSaveEvent={async (parent, visibility) => {
           const ok = await onSaveEvent(parent ? null : addCostCenter?.id ?? null, parent ? null : addCityForTarget.id, {
             kind: addTarget.kind,
             parentEventId: parent?.id,
             body,
+            visibility,
           });
           if (ok) {
             setOverlay(null);
@@ -535,7 +542,7 @@ export function HomeScreen(props: HomeScreenProps) {
   }
 
   if (detail) {
-    const record = events.find((event) => event.id === detail.id) ?? null;
+    const record = events.find((event) => event.id === detail.id) ?? (openedPrivate?.id === detail.id ? openedPrivate : null);
     const headerBase = { subtitle: "", onBack: closeDetail, onNotifications: showNotifications };
     if (detail.kind === "event") {
       return withNav(
@@ -545,7 +552,6 @@ export function HomeScreen(props: HomeScreenProps) {
             eventId={detail.id}
             initial={record}
             refreshKey={events.length + hubRefresh}
-            onEdit={canEditEvent ? (event) => setEditingEvent(event) : undefined}
             onOpenPost={(post) => openDetail("post", post.id)}
             onOpenStory={(story) => openDetail("story", story.id)}
             onContribute={(kind, parent) => startCapture(kind, parent)}
@@ -558,7 +564,7 @@ export function HomeScreen(props: HomeScreenProps) {
     if (detail.kind === "story") {
       return withNav(
         <>
-          <StoryDetailScreen story={record} onOpenParent={(id) => openDetail("event", id)} showReviewStatus={canApprove} />
+          <StoryDetailScreen story={record} onOpenParent={(id) => openDetail("event", id)} />
           <StatusBar style="dark" />
         </>,
         { ...headerBase, title: "Story" }
@@ -566,7 +572,16 @@ export function HomeScreen(props: HomeScreenProps) {
     }
     return withNav(
       <>
-        <PostDetailScreen post={record} onOpenParent={(id) => openDetail("event", id)} showReviewStatus={canApprove} />
+        <PostDetailScreen
+          post={record}
+          token={token}
+          currentUserId={user.id}
+          onOpenParent={(id) => openDetail("event", id)}
+          onChanged={() => {
+            setHubRefresh((n) => n + 1);
+            void onReload?.();
+          }}
+        />
         <StatusBar style="dark" />
       </>,
       { ...headerBase, title: "Post" }
@@ -636,13 +651,27 @@ export function HomeScreen(props: HomeScreenProps) {
     );
   }
 
+  if (overlay === "private") {
+    return withNav(
+      <>
+        <PrivatePostsScreen token={token} refreshKey={hubRefresh} onOpenPost={(post) => {
+            setOpenedPrivate(post);
+            openDetail("post", post.id);
+          }}
+        />
+        <StatusBar style="dark" />
+      </>,
+      { title: "Private posts", subtitle: "Only you can see these", onBack: () => setOverlay("profile"), onNotifications: showNotifications }
+    );
+  }
+
   if (overlay === "editEvents" && canEditEvent) {
     return withNav(
       <>
-        <EditEventsScreen token={token} onChanged={() => void onReload?.()} />
+        <EditEventsScreen token={token} onChanged={() => void onReload?.()} backRef={editListBackRef} />
         <StatusBar style="dark" />
       </>,
-      { title: "Edit events", subtitle: "Add event details", onBack: () => setOverlay(null), onNotifications: showNotifications }
+      { title: "Edit events", subtitle: "Add event details", onBack: () => { if (!editListBackRef.current?.()) setOverlay(null); }, onNotifications: showNotifications }
     );
   }
 
@@ -691,6 +720,7 @@ export function HomeScreen(props: HomeScreenProps) {
           onOpenAdmin={() => setOverlay("admin")}
           canManageAccess={canManageAccess}
           onOpenAccess={() => setOverlay("access")}
+          onOpenPrivate={() => setOverlay("private")}
           onOpenActivity={() => {
             setActivityView("mine");
             setOverlay("activity");

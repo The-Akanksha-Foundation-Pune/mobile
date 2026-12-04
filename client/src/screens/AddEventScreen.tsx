@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CaptureHeader } from "../components";
 import { BottomSheet, CaptureButton, CaptureInput, DateField, DictateButton, OptionRow, popupAlert, VideoPlayer } from "../components/capture";
 import { fetchSettings, polishEventDescription, PolishLimitError } from "../services/api";
 import { AI_POLISH_ENABLED } from "../config/constants";
-import type { City, ContentKind, CostCenter, EventItem, MediaMode, SelectedMedia } from "../types/app";
+import type { City, ContentKind, CostCenter, EventItem, MediaMode, SelectedMedia, Visibility } from "../types/app";
 import { useCaptureTheme, type CaptureColors } from "../theme/useCaptureTheme";
 import { formatEventDate } from "../utils/eventPresenters";
 import { formatDuration } from "../utils/formatDuration";
@@ -30,7 +30,7 @@ type AddEventScreenProps = {
   onCaptureMedia: () => Promise<boolean>;
   onPickMedia?: () => Promise<boolean>;
   /** Receives the event the post or story belongs to (null when creating an event). */
-  onSaveEvent: (parentEvent: EventItem | null) => void | Promise<void>;
+  onSaveEvent: (parentEvent: EventItem | null, visibility?: Visibility) => void | Promise<void>;
   mode?: ContentKind;
   parentEvent?: EventItem | null;
   /** Events that currently accept posts and stories. */
@@ -86,6 +86,8 @@ export function AddEventScreen(props: AddEventScreenProps) {
   const [location, setLocation] = useState("");
   const [parent, setParent] = useState<EventItem | null>(parentEvent);
   const [pickerOpen, setPickerOpen] = useState(false);
+  /** Posts can be kept private: only the author sees them. */
+  const [isPublic, setIsPublic] = useState(true);
   const [isPolishing, setIsPolishing] = useState(false);
   const [polishCooldownUntil, setPolishCooldownUntil] = useState(0);
   // The screen unmounts when closed, so a fresh draft id (and allowance) comes with each new form.
@@ -202,7 +204,7 @@ export function AddEventScreen(props: AddEventScreenProps) {
       setPickerOpen(true);
       return;
     }
-    void onSaveEvent(isEvent ? null : parent);
+    void onSaveEvent(isEvent ? null : parent, mode === "post" ? (isPublic ? "public" : "private") : undefined);
   }
 
   return (
@@ -325,6 +327,19 @@ export function AddEventScreen(props: AddEventScreenProps) {
           </View>
         ) : null}
 
+        {mode === "post" ? (
+          <View style={[styles.visibilityRow, { backgroundColor: c.surfaceContainerLow }]}>
+            <MaterialCommunityIcons name={isPublic ? "earth" : "lock-outline"} size={20} color={isPublic ? c.tertiary : c.primary} />
+            <View style={styles.grow}>
+              <Text style={[type.labelLg, { color: c.onSurface }]}>{isPublic ? "Public" : "Private"}</Text>
+              <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>
+                {isPublic ? "Everyone using the app can see this post." : "Only you can see this post."}
+              </Text>
+            </View>
+            <Switch value={isPublic} onValueChange={setIsPublic} accessibilityLabel="Make this post public" />
+          </View>
+        ) : null}
+
         {isEvent ? (
           <>
             <View style={styles.dateRow}>
@@ -415,6 +430,7 @@ function getStyles(c: CaptureColors) {
     eventRow: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderRadius: 12 },
     eventIcon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
     field: { gap: 6 },
+    visibilityRow: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderRadius: 12 },
     dateRow: { flexDirection: "row", gap: 10 },
     labelActions: { flexDirection: "row", alignItems: "center", gap: 8 },
     labelRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },

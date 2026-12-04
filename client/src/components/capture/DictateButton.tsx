@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text } from "react-native";
+import { Animated, Easing, Pressable, StyleSheet } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import Constants from "expo-constants";
 import { requireOptionalNativeModule } from "expo";
@@ -30,7 +30,7 @@ export function DictateButton(props: Props) {
 }
 
 function UnavailableDictateButton({ disabled = false }: { disabled?: boolean }) {
-  const { c, type } = useCaptureTheme();
+  const { c } = useCaptureTheme();
   function explain() {
     const registry = (globalThis as { expo?: { modules?: Record<string, unknown> } }).expo?.modules ?? {};
     const names = Object.keys(registry).filter((n) => /audio|speech|video|record/i.test(n)).join(", ") || "none";
@@ -40,9 +40,8 @@ function UnavailableDictateButton({ disabled = false }: { disabled?: boolean }) 
     );
   }
   return (
-    <Pressable onPress={explain} disabled={disabled} accessibilityRole="button" style={[styles.btn, { backgroundColor: c.surfaceContainerLow, opacity: 0.6 }]}>
-      <MaterialCommunityIcons name="microphone-off" size={14} color={c.secondary} />
-      <Text style={[type.labelSm, { color: c.secondary }]}>Speak</Text>
+    <Pressable onPress={explain} disabled={disabled} accessibilityRole="button" accessibilityLabel="Speech not available" style={[styles.btn, { backgroundColor: c.surfaceContainerLow, opacity: 0.6 }]}>
+      <MaterialCommunityIcons name="microphone-off" size={18} color={c.secondary} />
     </Pressable>
   );
 }
@@ -50,7 +49,7 @@ function UnavailableDictateButton({ disabled = false }: { disabled?: boolean }) 
 function LiveDictateButton({ value, onChangeText, maxLength, disabled = false }: Props) {
   // Loaded only when the native module exists, so a missing module cannot crash the app on import.
   const { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } = require("expo-speech-recognition") as typeof import("expo-speech-recognition");
-  const { c, type } = useCaptureTheme();
+  const { c } = useCaptureTheme();
   const [recording, setRecording] = useState(false);
   const base = useRef("");
   const committed = useRef("");
@@ -132,21 +131,39 @@ function LiveDictateButton({ value, onChangeText, maxLength, disabled = false }:
     ExpoSpeechRecognitionModule.stop();
   }
 
-  const label = recording ? "Stop" : "Speak";
+  const pulse = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!recording) {
+      pulse.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(Animated.timing(pulse, { toValue: 1, duration: 1100, easing: Easing.out(Easing.quad), useNativeDriver: true }));
+    loop.start();
+    return () => loop.stop();
+  }, [recording, pulse]);
+
+  const listeningColor = "#D93025";
   return (
     <Pressable
       onPress={() => (recording ? stop() : void start())}
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={recording ? "Stop listening" : "Speak your description"}
-      style={[styles.btn, { backgroundColor: recording ? c.primary : c.surfaceContainerLow, opacity: disabled ? 0.5 : 1 }]}
+      hitSlop={6}
+      style={[styles.btn, { backgroundColor: recording ? listeningColor : c.surfaceContainerLow, opacity: disabled ? 0.5 : 1 }]}
     >
-      <MaterialCommunityIcons name={recording ? "stop-circle-outline" : "microphone-outline"} size={14} color={recording ? c.onPrimary : c.secondary} />
-      <Text style={[type.labelSm, { color: recording ? c.onPrimary : c.secondary }]}>{label}</Text>
+      {recording ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.pulse, { borderColor: listeningColor, opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.6, 0] }), transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.9] }) }] }]}
+        />
+      ) : null}
+      <MaterialCommunityIcons name={recording ? "stop" : "microphone"} size={18} color={recording ? "#FFFFFF" : c.secondary} />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  btn: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, minHeight: 28, borderRadius: 999 },
+  btn: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 17 },
+  pulse: { position: "absolute", width: 34, height: 34, borderRadius: 17, borderWidth: 2 },
 });

@@ -1,6 +1,7 @@
 {
   "cli": {
-    "version": ">= 15.0.0"
+    "version": ">= 15.0.0",
+    "appVersionSource": "remote"
   },
   "build": {
     "development": {
@@ -14,7 +15,7 @@
       "developmentClient": false,
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://mobile-sand-chi.vercel.app",
+        "EXPO_PUBLIC_API_BASE_URL": "https://tether.akanksha.org/event-app-api",
         "EXPO_PUBLIC_WEB_REDIRECT_URI": "https://mobile-sand-chi.vercel.app"
       },
       "android": {
@@ -33,12 +34,13 @@
     "production": {
       "distribution": "store",
       "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://mobile-sand-chi.vercel.app",
+        "EXPO_PUBLIC_API_BASE_URL": "https://tether.akanksha.org/event-app-api",
         "EXPO_PUBLIC_WEB_REDIRECT_URI": "https://mobile-sand-chi.vercel.app"
       },
       "android": {
         "buildType": "app-bundle"
-      }
+      },
+      "autoIncrement": true
     }
   }
 }

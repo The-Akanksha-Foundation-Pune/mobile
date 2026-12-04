@@ -32,6 +32,8 @@ type ProfileScreenProps = {
   onOpenAccess?: () => void;
   /** My activity (and the review queue for reviewers) lives here since Stories took its bottom-bar slot. */
   onOpenActivity?: () => void;
+  /** Private posts live in their own area. */
+  onOpenPrivate?: () => void;
   onLogout: () => void;
   calendar?: ProfileCalendarProps;
 };
@@ -47,7 +49,7 @@ function initialsOf(name: string) {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-export function ProfileScreen({ user, events, isAdmin, onOpenAdmin, canManageAccess = false, onOpenAccess, onOpenActivity, onLogout, calendar }: ProfileScreenProps) {
+export function ProfileScreen({ user, events, isAdmin, onOpenAdmin, canManageAccess = false, onOpenAccess, onOpenActivity, onOpenPrivate, onLogout, calendar }: ProfileScreenProps) {
   const { c, type, layout, shadow } = useCaptureTheme();
   const styles = useMemo(() => getStyles(c), [c]);
   const stats = useMemo(() => {
@@ -99,7 +101,8 @@ export function ProfileScreen({ user, events, isAdmin, onOpenAdmin, canManageAcc
 
         {onOpenActivity ? (
           <View style={card}>
-            <Row icon="history" label="My activity" value="Your events, posts and stories" onPress={onOpenActivity} last />
+            <Row icon="history" label="My activity" value="Your events, posts and stories" onPress={onOpenActivity} last={!onOpenPrivate} />
+            {onOpenPrivate ? <Row icon="lock-outline" label="Private posts" value="Posts only you can see" onPress={onOpenPrivate} last /> : null}
           </View>
         ) : null}
 

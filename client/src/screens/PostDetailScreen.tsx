@@ -1,8 +1,9 @@
-import { useMemo } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { useMemo, useState } from "react";
+import { ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { AvatarInitials, Badge, EmptyState, MediaPreview, TagChip, TextButton, VideoPlayer } from "../components/capture";
+import { AvatarInitials, Badge, EmptyState, MediaPreview, TagChip, TextButton, VideoPlayer, popupAlert } from "../components/capture";
+import { setPostVisibility } from "../services/api";
 import type { EventItem } from "../types/app";
 import { useCaptureTheme, type CaptureColors } from "../theme/useCaptureTheme";
 import { authorName, formatEventDate, placeOf, reviewStatusOf, reviewStatusPresentation } from "../utils/eventPresenters";
@@ -13,11 +14,32 @@ type Props = {
   onOpenParent?: (eventId: string) => void;
   /** Review state is internal to reporting; only reviewers see it. */
   showReviewStatus?: boolean;
+  token?: string;
+  currentUserId?: string;
+  /** Called after the author changes who can see the post. */
+  onChanged?: () => void;
 };
 
 /** Inner layout of a post: author, media, caption, the event it belongs to, and details. */
-export function PostDetailScreen({ post, onOpenParent, showReviewStatus = false }: Props) {
+export function PostDetailScreen({ post, onOpenParent, showReviewStatus = false, token, currentUserId, onChanged }: Props) {
   const { c, type } = useCaptureTheme();
+  const [visibility, setVisibility] = useState(post?.visibility ?? "public");
+  const [saving, setSaving] = useState(false);
+  const isOwner = Boolean(post && token && currentUserId && post.uploadedBy === currentUserId);
+
+  async function toggleVisibility(makePublic: boolean) {
+    if (!post || !token) return;
+    try {
+      setSaving(true);
+      const updated = await setPostVisibility(token, post.id, makePublic ? "public" : "private");
+      setVisibility(updated.visibility ?? "public");
+      onChanged?.();
+    } catch (error) {
+      popupAlert("Could not change visibility", (error as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
   const styles = useMemo(() => getStyles(c), [c]);
 
   if (!post) {
@@ -56,6 +78,16 @@ export function PostDetailScreen({ post, onOpenParent, showReviewStatus = false 
           </View>
           {showReviewStatus ? <Badge label={review.label} tone={review.tone} pill /> : null}
         </View>
+
+        {isOwner ? (
+          <View style={[styles.linked, { backgroundColor: c.surfaceContainerLow }]}>
+            <MaterialCommunityIcons name={visibility === "private" ? "lock-outline" : "earth"} size={18} color={c.tertiary} />
+            <Text style={[type.labelMd, { color: c.onSurface, flex: 1 }]}>
+              {visibility === "private" ? "Private: only you can see this" : "Public: everyone can see this"}
+            </Text>
+            <Switch value={visibility === "public"} onValueChange={(next) => void toggleVisibility(next)} disabled={saving} accessibilityLabel="Make this post public" />
+          </View>
+        ) : null}
 
         {post.mediaType === "video" && post.mediaUrl ? (
           <VideoPlayer uri={post.mediaUrl} style={{ aspectRatio: 4 / 3, borderRadius: 12 }} />

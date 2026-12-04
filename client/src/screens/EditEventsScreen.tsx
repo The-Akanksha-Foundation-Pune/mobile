@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type MutableRefObject } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -9,10 +9,18 @@ import { useCaptureTheme, type CaptureColors } from "../theme/useCaptureTheme";
 import { eventStatusPresentation, formatEventDate } from "../utils/eventPresenters";
 import { EditEventScreen } from "./EditEventScreen";
 
-type Props = { token: string; /** Called after a save so the rest of the app can reload its events. */ onChanged?: () => void };
+type Props = {
+  token: string;
+  /** Called after a save so the rest of the app can reload its events. */
+  onChanged?: () => void;
+  /** Bump to reload the list. */
+  refreshKey?: number;
+  /** Filled with a function the parent's back button calls first: closes an open form and returns true. */
+  backRef?: MutableRefObject<(() => boolean) | null>;
+};
 
 /** Separate area for editing events: pick an event from the list, then fill in its details. */
-export function EditEventsScreen({ token, onChanged }: Props) {
+export function EditEventsScreen({ token, onChanged, refreshKey = 0, backRef }: Props) {
   const { c, type, shadow, layout } = useCaptureTheme();
   const styles = useMemo(() => getStyles(c), [c]);
   const [events, setEvents] = useState<EventItem[]>([]);
@@ -38,7 +46,19 @@ export function EditEventsScreen({ token, onChanged }: Props) {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshKey]);
+
+  useEffect(() => {
+    if (!backRef) return;
+    backRef.current = () => {
+      if (!editing) return false;
+      setEditing(null);
+      return true;
+    };
+    return () => {
+      backRef.current = null;
+    };
+  }, [backRef, editing]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();

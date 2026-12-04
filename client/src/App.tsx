@@ -12,6 +12,8 @@ import {
   GOOGLE_WEB_CLIENT_ID,
 } from "./config/constants";
 import { configureGoogleSignin } from "./services/googleSignin";
+
+const ALLOWED_EMAIL_DOMAIN = "akanksha.org";
 import { useAppRoute } from "./hooks/useAppRoute";
 import { HomeScreen } from "./screens/HomeScreen";
 import { LoginScreen } from "./screens/LoginScreen";
@@ -20,7 +22,7 @@ import { Appearance } from "react-native";
 import { useFonts } from "expo-font";
 import { CardPreview } from "./dev/CardPreview";
 import { AddEventPreview } from "./dev/AddEventPreview";
-import { StoriesPreview } from "./dev/StoriesPreview";
+import { StoriesPreview, StoryDetailPreview } from "./dev/StoriesPreview";
 import { CalendarEventsPreview, ProfilePreview } from "./dev/ProfilePreview";
 import { Inter_400Regular, Inter_600SemiBold, Inter_700Bold } from "@expo-google-fonts/inter";
 import {
@@ -35,6 +37,7 @@ import {
   fetchCostCenters,
   fetchCurrentUser,
   fetchEventBootstrap,
+  setUnauthorizedHandler,
   signInWithGoogle,
   uploadEvent,
   fetchSettings,
@@ -44,7 +47,7 @@ import { formatDuration } from "./utils/formatDuration";
 
 /** Used until the admin setting has loaded (matches the server default). */
 const DEFAULT_MAX_VIDEO_SECONDS = 60;
-import type { City, ContentKind, CostCenter, EventItem, MediaMode, SelectedMedia, User } from "./types/app";
+import type { City, ContentKind, CostCenter, EventItem, MediaMode, SelectedMedia, User, Visibility } from "./types/app";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -286,6 +289,12 @@ export default function App() {
         popupAlert("Google sign-in cancelled", "Please try again to continue.");
         return;
       }
+      const pickedEmail = String(signInResult.data.user?.email || "").toLowerCase();
+      if (pickedEmail && !pickedEmail.endsWith(`@${ALLOWED_EMAIL_DOMAIN}`)) {
+        await GoogleSignin.signOut().catch(() => undefined);
+        popupAlert("Use your Akanksha account", `${pickedEmail} can't be used here. Please sign in with your @${ALLOWED_EMAIL_DOMAIN} email address.`);
+        return;
+      }
       let idToken = signInResult.data.idToken;
       // Some Android builds can return a null idToken from signIn(),
       // but getTokens() still returns it for the active account.
@@ -317,6 +326,13 @@ export default function App() {
         popupAlert(
           "Google sign-in setup",
           "Android OAuth is misconfigured. In Google Cloud Console, open the Android OAuth client for package org.akanksha.capture and add your app SHA-1 fingerprints (run npm run google:setup in client/ for exact values). Then rebuild and reinstall the app."
+        );
+        return;
+      }
+      if (/non-recoverable|no credential|NoCredential|not allowed|access_denied/i.test(message)) {
+        popupAlert(
+          "Use your Akanksha account",
+          `Sign-in failed. Only @${ALLOWED_EMAIL_DOMAIN} email addresses can use this app. Please choose your Akanksha account. Personal Gmail accounts are not accepted.`
         );
         return;
       }
@@ -368,6 +384,22 @@ export default function App() {
       setSessionLoading(false);
     }
   }
+
+  // Any request answered with 401 (expired or invalid token) signs the person out, once.
+  const sessionEndedRef = useRef(false);
+  useEffect(() => {
+    sessionEndedRef.current = false;
+    if (!token) return;
+    setUnauthorizedHandler(() => {
+      if (sessionEndedRef.current) return;
+      sessionEndedRef.current = true;
+      handleLogout();
+      if (Platform.OS === "web") setLoginError("Session expired. Please sign in again.");
+      else popupAlert("Session expired", "Please sign in again.");
+    });
+    return () => setUnauthorizedHandler(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
 
   async function hydrateAuthenticatedSession() {
     try {
@@ -483,7 +515,7 @@ export default function App() {
   async function handleSubmitEvent(
     costCenterId: string | null,
     cityId?: string | null,
-    options: { kind?: ContentKind; parentEventId?: string; body?: string } = {}
+    options: { kind?: ContentKind; parentEventId?: string; body?: string; visibility?: Visibility } = {}
   ): Promise<boolean> {
     const kind = options.kind ?? "event";
     const hasParent = Boolean(options.parentEventId);
@@ -526,6 +558,7 @@ export default function App() {
         kind,
         parentEventId: options.parentEventId,
         body: kind === "story" ? options.body : undefined,
+        visibility: kind === "post" ? options.visibility : undefined,
       });
       resetDraft();
       await loadSessionData();
@@ -535,7 +568,9 @@ export default function App() {
           ? "Event created. It shows in the Events tab as Upcoming or Live based on its dates."
           : kind === "story"
             ? "Story published for review."
-            : "Post added for review."
+            : options.visibility === "private"
+              ? "Private post saved. Only you can see it."
+              : "Post added for review."
       );
       return true;
     } catch (error) {
@@ -597,6 +632,9 @@ export default function App() {
   }
   if (__DEV__ && Platform.OS === "web" && typeof window !== "undefined" && window.location.search.includes("preview=stories")) {
     return <StoriesPreview />;
+  }
+  if (__DEV__ && Platform.OS === "web" && typeof window !== "undefined" && window.location.search.includes("preview=story-detail")) {
+    return <StoryDetailPreview />;
   }
 
   if (!token || !user) {

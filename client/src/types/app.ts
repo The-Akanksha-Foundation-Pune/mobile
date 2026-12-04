@@ -43,6 +43,8 @@ export type ProfileUpdate = {
   costCenterId?: string | null;
 };
 
+export type Visibility = "public" | "private";
+
 export type EventType = {
   id: string;
   name: string;
@@ -116,6 +118,8 @@ export type EventItem = {
   reviewedByName?: string | null;
   reviewedByRole?: string | null;
   kind?: ContentKind;
+  /** Private posts are shown only to the person who added them. */
+  visibility?: Visibility;
   parentEventId?: string | null;
   parentTitle?: string | null;
   body?: string | null;
@@ -210,13 +214,15 @@ export type GoogleCalendarEvent = {
   organizer: string;
   attendeeCount: number;
   calendarName: string;
+  /** True when the match is an app event with the same title and start day, not an import of this Google event. */
+  alreadyInApp?: boolean;
   /** App event id when this calendar event was already imported. */
   importedEventId?: string | null;
 };
 
 export type CalendarImportResult = {
   imported: { id: string; eventId: string; title: string | null }[];
-  skipped: { id: string; reason: "already_imported" | "not_found" | "no_date"; eventId?: string }[];
+  skipped: { id: string; reason: "already_imported" | "already_exists" | "not_found" | "no_date"; eventId?: string; title?: string }[];
   importedCount: number;
   skippedCount: number;
 };

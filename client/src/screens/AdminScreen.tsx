@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -9,7 +9,6 @@ import {
   fetchAdminEvents,
   fetchAllCostCentersAdmin,
   fetchSettings,
-  moderateEvent,
   updateLimits,
   notifyEventDonors,
   upsertCalendarEntry,
@@ -58,6 +57,8 @@ export function AdminScreen({ token, onClose, currentUser, onEventsChanged }: Ad
   const { c, type } = useCaptureTheme();
   const styles = useMemo(() => getStyles(c), [c]);
   const [tab, setTab] = useState<AdminTab>("events");
+  const [pageRefresh, setPageRefresh] = useState(0);
+  const editBackRef = useRef<(() => boolean) | null>(null);
   const [events, setEvents] = useState<EventItem[]>([]);
   const [calendar, setCalendar] = useState<CalendarEntry[]>([]);
   const [costCenters, setCostCenters] = useState<CostCenter[]>([]);
@@ -108,12 +109,6 @@ export function AdminScreen({ token, onClose, currentUser, onEventsChanged }: Ad
     } finally {
       setBusy(false);
     }
-  }
-
-  function updateEvent(eventId: string, patch: { approvedForGallery?: boolean }) {
-    return run("Update failed", async () => {
-      await moderateEvent({ token, eventId, ...patch });
-    });
   }
 
   function handleNotifyDonors(event: EventItem) {
@@ -198,12 +193,24 @@ export function AdminScreen({ token, onClose, currentUser, onEventsChanged }: Ad
   if (tab === "people" || tab === "editEvents") {
     return (
       <SafeAreaView style={styles.safe} edges={["top"]}>
-        <CaptureHeader title="Admin console" subtitle={tab === "people" ? "Add people and manage access" : "Edit event details"} onBack={onClose} right={null} />
+        <CaptureHeader
+          title="Admin console"
+          subtitle={tab === "people" ? "Add people and manage access" : "Edit event details"}
+          onBack={() => {
+            // An open edit form closes first; a second tap leaves the console.
+            if (!editBackRef.current?.()) onClose();
+          }}
+          right={<IconButton icon="refresh" size={44} onPress={() => setPageRefresh((n) => n + 1)} accessibilityLabel="Refresh" />}
+        />
         <View style={styles.content}>
-          <PillTabs tabs={TABS} activeId={tab} onSelect={(id) => setTab(id as AdminTab)} variant="inverse" size="md" />
+          <PillTabs tabs={TABS} activeId={tab} onSelect={(id) => setTab(id as AdminTab)} variant="inverse" size="md" wrap />
         </View>
         <View style={{ flex: 1 }}>
-          {tab === "people" ? <AccessScreen token={token} currentUser={currentUser} /> : <EditEventsScreen token={token} onChanged={onEventsChanged} />}
+          {tab === "people" ? (
+            <AccessScreen token={token} currentUser={currentUser} refreshKey={pageRefresh} />
+          ) : (
+            <EditEventsScreen token={token} onChanged={onEventsChanged} refreshKey={pageRefresh} backRef={editBackRef} />
+          )}
         </View>
       </SafeAreaView>
     );
@@ -219,7 +226,7 @@ export function AdminScreen({ token, onClose, currentUser, onEventsChanged }: Ad
       />
 
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
-        <PillTabs tabs={TABS} activeId={tab} onSelect={(id) => setTab(id as AdminTab)} variant="inverse" size="md" />
+        <PillTabs tabs={TABS} activeId={tab} onSelect={(id) => setTab(id as AdminTab)} variant="inverse" size="md" wrap />
 
         {tab === "events" ? (
           events.length === 0 ? (
@@ -250,18 +257,6 @@ export function AdminScreen({ token, onClose, currentUser, onEventsChanged }: Ad
                       {kind !== "event" ? <Badge label={review.label} tone={review.tone} pill /> : null}
                     </View>
                     <View style={[styles.actions, { borderTopColor: c.cardBorder }]}>
-                      {kind !== "event" ? (
-                        <CaptureButton
-                        label={event.approvedForGallery ? "Approved" : "Approve"}
-                        variant={event.approvedForGallery ? "secondary" : "success"}
-                        size="sm"
-                        icon={event.approvedForGallery ? "check-circle" : "check"}
-                        iconColor={event.approvedForGallery ? c.statusSuccess : undefined}
-                        disabled={busy}
-                        onPress={() => void updateEvent(event.id, { approvedForGallery: !event.approvedForGallery })}
-                        style={styles.grow}
-                      />
-                      ) : null}
                       {event.costCenterId ? <TextButton label="Notify donors" icon="send-outline" onPress={() => handleNotifyDonors(event)} /> : null}
                     </View>
                   </View>

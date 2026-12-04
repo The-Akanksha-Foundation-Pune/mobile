@@ -98,23 +98,6 @@ export function StoriesScreen({ events, cities, canWrite, onOpenStory, onWrite }
               </View>
             ) : null}
 
-            {canWrite ? (
-              <Pressable
-                onPress={onWrite}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.writeCard, { backgroundColor: pressed ? c.surfaceContainer : c.surfaceContainerLow, borderColor: c.outlineVariant }]}
-              >
-                <View style={[styles.writeIcon, { backgroundColor: c.secondaryFixed }]}>
-                  <MaterialCommunityIcons name="pencil-outline" size={20} color={c.secondary} />
-                </View>
-                <View style={styles.grow}>
-                  <Text style={[type.labelLg, { color: c.onSurface }]}>Write a story</Text>
-                  <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>Add a photo or video, then tell it. Linking an event is optional.</Text>
-                </View>
-                <MaterialCommunityIcons name="chevron-right" size={20} color={c.onSurfaceVariant} />
-              </Pressable>
-            ) : null}
-
             {featured ? <FeaturedStory story={featured} onPress={() => onOpenStory(featured)} /> : null}
             {rest.length > 0 ? <Text style={[type.labelSm, styles.sectionLabel, { color: c.onSurfaceVariant }]}>MORE STORIES</Text> : null}
           </View>

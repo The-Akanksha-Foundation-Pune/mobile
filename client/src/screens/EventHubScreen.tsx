@@ -128,7 +128,7 @@ export function EventHubScreen({ token, eventId, initial = null, refreshKey = 0,
               </View>
             </>
           ) : (
-            <HeroMedia uri={event.mediaUrl} height={210} radius={16} badge={{ icon: "calendar-month", label: "Event" }}>
+            <HeroMedia uri={event.mediaUrl} height={event.mediaUrl ? 210 : 110} radius={16} badge={{ icon: "calendar-month", label: "Event" }}>
               <View style={styles.photoFoot}>
                 <Badge label={status.label} tone={status.tone} pill />
               </View>
@@ -136,12 +136,6 @@ export function EventHubScreen({ token, eventId, initial = null, refreshKey = 0,
           )}
 
           <Text style={[type.headlineLg, { color: c.onSurface }]}>{event.title || "Untitled event"}</Text>
-          {onEdit ? (
-            <Pressable onPress={() => onEdit(event)} accessibilityRole="button" accessibilityLabel="Edit event" hitSlop={6} style={styles.editRow}>
-              <MaterialCommunityIcons name="pencil-outline" size={16} color={c.primary} />
-              <Text style={[type.labelMd, { color: c.primary }]}>Edit event details</Text>
-            </Pressable>
-          ) : null}
           {event.donorName || event.partners || event.beneficiaryCount != null || event.volunteerCount != null || event.objectives ? (
             <View style={styles.extra}>
               {event.donorName ? <Text style={[type.bodySm, { color: c.onSurfaceVariant }]}>Donor: {event.donorName}</Text> : null}
