@@ -282,6 +282,15 @@ export async function updateUserRole(token: string, userId: string, role: UserRo
   return parseJson<AccessUser>(response, "Failed to update role.");
 }
 
+export type AppVersionPolicy = Record<"android" | "ios", { minVersion: string | null; storeUrl: string | null }>;
+
+/** Public: the minimum app version per platform, used to force an update. */
+export async function fetchAppVersionPolicy(): Promise<AppVersionPolicy> {
+  const baseUrl = getApiBaseUrl();
+  const response = await apiFetch(`${baseUrl}/api/app-version`);
+  return parseJson<AppVersionPolicy>(response, "Failed to check the app version.");
+}
+
 export async function fetchSettings(token: string): Promise<{ limits: AppLimits }> {
   const baseUrl = getApiBaseUrl();
   const response = await apiFetch(`${baseUrl}/api/settings`, { headers: authHeaders(token) });

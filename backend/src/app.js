@@ -16,6 +16,7 @@ const notificationRoutes = require("./routes/notifications.routes");
 const adminRoutes = require("./routes/admin.routes");
 const accessRoutes = require("./routes/access.routes");
 const settingsRoutes = require("./routes/settings.routes");
+const appVersionRoutes = require("./routes/appVersion.routes");
 const rateLimit = require("express-rate-limit");
 const { corsOptions } = require("./lib/corsOptions");
 const prisma = require("./lib/prisma");
@@ -154,6 +155,7 @@ app.use("/api/notifications", notificationRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/access", accessRoutes);
 app.use("/api/settings", settingsRoutes);
+app.use("/api/app-version", appVersionRoutes);
 
 app.use((err, _req, res, _next) => {
   // Client mistakes (malformed JSON, oversized body, ...) are 4xx, not server errors.

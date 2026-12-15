@@ -91,7 +91,7 @@ Backend runs on `http://localhost:4000`.
      - Keep backend + ngrok running on your machine while testers use the app
 3. Configure Google OAuth client IDs in `client/src/config/constants.ts` and `client/app.json` (plugin block).
 4. **Android Google sign-in (`DEVELOPER_ERROR` fix):**
-   - Package name must be `org.akanksha.capture` (see `client/app.json`).
+   - Package name must be `org.akanksha.events` (see `client/app.json`).
    - Print all required fingerprints and steps: `cd client && npm run google:setup`
    - In [Google Cloud Console](https://console.cloud.google.com/) → APIs & Services → Credentials → your **Android** OAuth client → add **both**:
      - **Local debug** SHA-1 (`npm run android:fingerprints`) — for `npx expo run:android`

@@ -18,6 +18,8 @@ import { useAppRoute } from "./hooks/useAppRoute";
 import { HomeScreen } from "./screens/HomeScreen";
 import { LoginScreen } from "./screens/LoginScreen";
 import { NotFoundScreen } from "./screens/NotFoundScreen";
+import { UpdateRequiredScreen } from "./screens/UpdateRequiredScreen";
+import { INSTALLED_APP_VERSION, useForceUpdate } from "./hooks/useForceUpdate";
 import { Appearance } from "react-native";
 import { useFonts } from "expo-font";
 import { CardPreview } from "./dev/CardPreview";
@@ -100,6 +102,7 @@ export default function App() {
       Appearance.setColorScheme("light");
     }
   }, []);
+  const forceUpdate = useForceUpdate();
   const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_600SemiBold,
@@ -326,7 +329,7 @@ export default function App() {
       if (message.includes("DEVELOPER_ERROR")) {
         popupAlert(
           "Google sign-in setup",
-          "Android OAuth is misconfigured. In Google Cloud Console, open the Android OAuth client for package org.akanksha.capture and add your app SHA-1 fingerprints (run npm run google:setup in client/ for exact values). Then rebuild and reinstall the app."
+          "Android OAuth is misconfigured. In Google Cloud Console, open the Android OAuth client for package org.akanksha.events and add your app SHA-1 fingerprints (run npm run google:setup in client/ for exact values). Then rebuild and reinstall the app."
         );
         return;
       }
@@ -628,6 +631,17 @@ export default function App() {
     resetDraft();
     setIsLoading(false);
     setRoute("home");
+  }
+
+  // An outdated build is blocked before anything else, including sign-in.
+  if (forceUpdate.required) {
+    return (
+      <UpdateRequiredScreen
+        storeUrl={forceUpdate.storeUrl}
+        installedVersion={INSTALLED_APP_VERSION}
+        minVersion={forceUpdate.minVersion}
+      />
+    );
   }
 
   if (route === "notFound") {

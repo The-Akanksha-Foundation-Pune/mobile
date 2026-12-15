@@ -41,3 +41,18 @@ describe("can() role gating", () => {
     }
   });
 });
+
+import { compareVersions, isUpdateRequired } from "../src/utils/version";
+
+describe("version check", () => {
+  it.each([["1.0.0", "1.0.0", 0], ["1.0", "1.0.0", 0], ["1.2.0", "1.10.0", -1], ["2.0.0", "1.9.9", 1], ["1.0.1", "1.0.0", 1]])(
+    "compare %s vs %s",
+    (a, b, out) => expect(compareVersions(a as string, b as string)).toBe(out)
+  );
+  it("requires an update only when installed < min", () => {
+    expect(isUpdateRequired("1.0.0", "1.0.1")).toBe(true);
+    expect(isUpdateRequired("1.0.1", "1.0.1")).toBe(false);
+    expect(isUpdateRequired("1.0.0", null)).toBe(false);
+    expect(isUpdateRequired(null, "1.0.1")).toBe(false);
+  });
+});

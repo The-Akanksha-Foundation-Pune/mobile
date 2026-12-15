@@ -13,7 +13,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const clientRoot = join(__dirname, "..");
 
 const appJson = JSON.parse(readFileSync(join(clientRoot, "app.json"), "utf8"));
-const packageName = appJson.expo.android?.package ?? "org.akanksha.capture";
+const packageName = appJson.expo.android?.package ?? "org.akanksha.events";
 
 const plugin = appJson.expo.plugins?.find(
   (entry) => Array.isArray(entry) && entry[0] === "@react-native-google-signin/google-signin"
